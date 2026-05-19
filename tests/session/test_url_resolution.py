@@ -23,6 +23,12 @@ def test_parse_room_url():
         "localhost:5000",
         "a47738f6-df32-4749-a352-086482b2e7f8",
     )
+    # Custom alphanumeric base64 room ID
+    assert parse_room_url("http://archipelago.vitja.ddns.net/room/MoW8Yi9NSfKkQDWqNUhTLQ") == (
+        "ws",
+        "archipelago.vitja.ddns.net",
+        "MoW8Yi9NSfKkQDWqNUhTLQ",
+    )
     # Invalid URLs
     assert parse_room_url("https://archipelago.gg/invalid/a47738f6-df32-4749-a352-086482b2e7f8") is None
     assert parse_room_url("invalid_url") is None

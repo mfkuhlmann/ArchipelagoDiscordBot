@@ -44,8 +44,8 @@ def parse_room_url(url: str) -> tuple[str, str, str] | None:
         if not parsed.scheme or not parsed.netloc:
             return None
 
-        # Match UUID pattern in path: /room/a47738f6-df32-4749-a352-086482b2e7f8
-        match = re.search(r"/room/([a-fA-F0-9-]{36})", parsed.path)
+        # Match room ID pattern in path (e.g. standard UUIDs or custom base64/base62 keys)
+        match = re.search(r"/room/([a-zA-Z0-9_-]+)", parsed.path)
         if not match:
             return None
 
