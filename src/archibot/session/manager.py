@@ -137,6 +137,18 @@ class SessionManager:
         self._session_records.pop(channel_id, None)
         await self.sessions.delete(channel_id)
 
+    async def reconnect(self, channel_id: int) -> None:
+        res = await self.sessions.get(channel_id)
+        if res is None:
+            raise ValueError("No session is tracked in this channel")
+        record, password = res
+
+        session = self._sessions.pop(channel_id, None)
+        if session is not None:
+            await session.stop()
+
+        await self._start_session(record, password)
+
     async def _start_session(self, record: SessionRecord, password: str) -> None:
         queue = self._queues.setdefault(record.channel_id, asyncio.Queue())
         self._session_records[record.channel_id] = record

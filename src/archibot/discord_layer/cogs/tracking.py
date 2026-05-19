@@ -174,3 +174,20 @@ class TrackingCog(commands.Cog):
                 content=content,
                 embed=unlock_embed(event, user_ids),
             )
+
+    @app_commands.command(name="reconnect", description="Force reconnect the Archipelago tracker.")
+    async def reconnect(self, interaction: discord.Interaction) -> None:
+        if not self._check_mod(interaction):
+            await interaction.response.send_message(
+                "You need the moderator role to use this command.",
+                ephemeral=True,
+            )
+            return
+
+        await interaction.response.defer()
+
+        try:
+            await self.bot.session_manager.reconnect(interaction.channel_id)
+            await interaction.followup.send("Successfully restarted tracker connection.")
+        except Exception as exc:
+            await interaction.followup.send(f"Error: {exc}")

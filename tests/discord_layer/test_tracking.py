@@ -171,3 +171,40 @@ async def test_testunlock_embed_style_with_links(cogs_setup):
     kwargs = interaction.response.send_message.await_args.kwargs
     assert kwargs.get("embed") is not None
     assert "<@12345>" in kwargs.get("content", "")
+
+
+async def test_reconnect_rejects_non_moderator(cogs_setup):
+    bot, _, _ = cogs_setup
+    cog = TrackingCog(bot)
+    interaction = make_interaction(is_mod=False)
+    await cog.reconnect.callback(cog, interaction)
+    assert interaction.response.send_message.await_count == 1
+    assert "moderator role" in interaction.response.send_message.await_args.args[0]
+    assert interaction.response.send_message.await_args.kwargs.get("ephemeral") is True
+
+
+async def test_reconnect_untracked_channel(cogs_setup):
+    bot, _, _ = cogs_setup
+    cog = TrackingCog(bot)
+    interaction = make_interaction(channel_id=100)
+    await cog.reconnect.callback(cog, interaction)
+    assert interaction.response.defer.await_count == 1
+    assert interaction.followup.send.await_count == 1
+    assert "Error: No session is tracked in this channel" in interaction.followup.send.await_args.args[0]
+
+
+async def test_reconnect_success(cogs_setup):
+    bot, _, _ = cogs_setup
+    cog = TrackingCog(bot)
+    await bot.session_manager.track(
+        channel_id=100,
+        guild_id=10,
+        host="localhost",
+        port=38281,
+        slot_name="Meow",
+    )
+    interaction = make_interaction(channel_id=100)
+    await cog.reconnect.callback(cog, interaction)
+    assert interaction.response.defer.await_count == 1
+    assert interaction.followup.send.await_count == 1
+    assert "Successfully restarted tracker connection" in interaction.followup.send.await_args.args[0]
