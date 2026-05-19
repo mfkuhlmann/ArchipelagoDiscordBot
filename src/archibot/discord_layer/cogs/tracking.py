@@ -11,7 +11,7 @@ from archibot.discord_layer import embeds
 from archibot.discord_layer.permissions import is_moderator
 from archibot.events import UnlockEvent
 from archibot.persistence.crypto import CryptoUnavailableError
-from archibot.session.formatter import format_unlock
+from archibot.session.formatter import format_unlock, mention_for_user, unlock_embed
 
 
 class TrackingCog(commands.Cog):
@@ -130,12 +130,47 @@ class TrackingCog(commands.Cog):
                 ephemeral=True,
             )
             return
+
+        message_style = "embed"
+        receiver_slot = "Bork"
+        sender_slot = "Meow"
+
+        session_record = self.bot.session_manager._session_records.get(interaction.channel_id)
+        if session_record is None:
+            db_res = await self.bot.session_manager.sessions.get(interaction.channel_id)
+            if db_res is not None:
+                session_record, _ = db_res
+
+        if session_record is not None:
+            message_style = session_record.message_style
+
+        players = self.bot.session_manager.players_for_channel(interaction.channel_id)
+        if players:
+            receiver_slot = players[0]
+            sender_slot = players[1] if len(players) > 1 else players[0]
+
+        user_ids = []
+        if interaction.guild_id is not None:
+            user_ids = await self.bot.session_manager.slot_links.get(
+                interaction.guild_id,
+                receiver_slot,
+            )
+
         event = UnlockEvent(
-            receiver_slot="Bork",
-            sender_slot="Meow",
+            receiver_slot=receiver_slot,
+            sender_slot=sender_slot,
             item_name="Master Sword",
             location_name="Eastern Palace - Big Chest",
             game="A Link to the Past",
             flags=0b001,
         )
-        await interaction.response.send_message(format_unlock(event, []))
+
+        if message_style == "plain":
+            await interaction.response.send_message(format_unlock(event, user_ids))
+        else:
+            mentions = [mention_for_user(uid) for uid in user_ids]
+            content = " ".join(m for m in mentions if m) or None
+            await interaction.response.send_message(
+                content=content,
+                embed=unlock_embed(event, user_ids),
+            )

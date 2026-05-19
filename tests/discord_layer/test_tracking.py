@@ -106,3 +106,68 @@ async def test_track_persists_plain_message_style(cogs_setup):
     )
     record, _ = await bot.session_manager.sessions.get(100)
     assert record.message_style == "plain"
+
+
+async def test_testunlock_rejects_non_moderator(cogs_setup):
+    bot, _, _ = cogs_setup
+    cog = TrackingCog(bot)
+    interaction = make_interaction(is_mod=False)
+    await cog.testunlock.callback(cog, interaction)
+    assert interaction.response.send_message.await_count == 1
+    assert "moderator role" in interaction.response.send_message.await_args.args[0]
+    assert interaction.response.send_message.await_args.kwargs.get("ephemeral") is True
+
+
+async def test_testunlock_default_fallback(cogs_setup):
+    bot, _, _ = cogs_setup
+    cog = TrackingCog(bot)
+    interaction = make_interaction()
+    await cog.testunlock.callback(cog, interaction)
+    assert interaction.response.send_message.await_count == 1
+    kwargs = interaction.response.send_message.await_args.kwargs
+    assert kwargs.get("embed") is not None
+    embed = kwargs["embed"]
+    assert "Bork got" in embed.description
+    assert "Meow's" in embed.description
+    assert kwargs.get("content") is None
+
+
+async def test_testunlock_plain_style(cogs_setup):
+    bot, _, _ = cogs_setup
+    cog = TrackingCog(bot)
+    await bot.session_manager.track(
+        channel_id=100,
+        guild_id=10,
+        host="localhost",
+        port=38281,
+        slot_name="Meow",
+        message_style="plain",
+    )
+    interaction = make_interaction(channel_id=100)
+    await cog.testunlock.callback(cog, interaction)
+    assert interaction.response.send_message.await_count == 1
+    args = interaction.response.send_message.await_args.args
+    assert len(args) > 0
+    assert "Meow got" in args[0]
+    assert "Bork's" in args[0]
+
+
+async def test_testunlock_embed_style_with_links(cogs_setup):
+    bot, _, _ = cogs_setup
+    cog = TrackingCog(bot)
+    await bot.session_manager.track(
+        channel_id=100,
+        guild_id=10,
+        host="localhost",
+        port=38281,
+        slot_name="Meow",
+        message_style="embed",
+    )
+    await bot.session_manager.slot_links.upsert(guild_id=10, slot_name="Meow", discord_user_id=12345)
+
+    interaction = make_interaction(channel_id=100, guild_id=10)
+    await cog.testunlock.callback(cog, interaction)
+    assert interaction.response.send_message.await_count == 1
+    kwargs = interaction.response.send_message.await_args.kwargs
+    assert kwargs.get("embed") is not None
+    assert "<@12345>" in kwargs.get("content", "")
