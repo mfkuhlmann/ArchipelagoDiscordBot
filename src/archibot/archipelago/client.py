@@ -36,12 +36,14 @@ class ArchipelagoClient:
         slot_name_value: str,
         on_unlock: EventCallback | None = None,
         on_room_info: RoomInfoCallback | None = None,
+        scheme: str = "ws",
     ) -> None:
         self.host = host
         self.port = port
         self.slot_name = slot_name_value
         self.on_unlock = on_unlock
         self.on_room_info = on_room_info
+        self.scheme = scheme
         self.seed_name: str | None = None
         self.slot_info: dict[int, dict[str, Any]] = {}
         self.data_package: dict[str, Any] = {}
@@ -121,7 +123,7 @@ class ArchipelagoClient:
         )
 
     async def run(self, password: str = "") -> None:
-        url = f"ws://{self.host}:{self.port}"
+        url = f"{self.scheme}://{self.host}:{self.port}"
         async with websockets.connect(url) as socket:
             self._socket = socket
             async for raw_frame in socket:

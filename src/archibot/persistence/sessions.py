@@ -18,6 +18,7 @@ class SessionRecord:
     message_style: str
     created_at: str
     room_seed_name: str | None = None
+    room_url: str | None = None
 
 
 class Sessions:
@@ -35,6 +36,7 @@ class Sessions:
         slot_name: str,
         message_style: str,
         password: str,
+        room_url: str | None = None,
     ) -> SessionRecord:
         created_at = datetime.now(UTC).isoformat()
         password_enc = self.crypto.encrypt(password)
@@ -42,9 +44,9 @@ class Sessions:
             """
             INSERT INTO sessions (
                 channel_id, guild_id, host, port, slot_name, message_style,
-                room_seed_name, password_enc, created_at
+                room_seed_name, room_url, password_enc, created_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)
             ON CONFLICT(channel_id) DO UPDATE
             SET guild_id = excluded.guild_id,
                 host = excluded.host,
@@ -52,6 +54,7 @@ class Sessions:
                 slot_name = excluded.slot_name,
                 message_style = excluded.message_style,
                 room_seed_name = NULL,
+                room_url = excluded.room_url,
                 password_enc = excluded.password_enc
             """,
             (
@@ -61,6 +64,7 @@ class Sessions:
                 port,
                 slot_name,
                 message_style,
+                room_url,
                 password_enc,
                 created_at,
             ),
@@ -73,6 +77,7 @@ class Sessions:
             slot_name,
             message_style,
             created_at,
+            room_url=room_url,
         )
 
     async def get(self, channel_id: int) -> tuple[SessionRecord, str] | None:
@@ -80,7 +85,7 @@ class Sessions:
             """
             SELECT
                 channel_id, guild_id, host, port, slot_name, message_style,
-                room_seed_name, password_enc, created_at
+                room_seed_name, room_url, password_enc, created_at
             FROM sessions
             WHERE channel_id = ?
             """,
@@ -95,7 +100,7 @@ class Sessions:
             """
             SELECT
                 channel_id, guild_id, host, port, slot_name, message_style,
-                room_seed_name, password_enc, created_at
+                room_seed_name, room_url, password_enc, created_at
             FROM sessions
             ORDER BY channel_id
             """
@@ -112,6 +117,16 @@ class Sessions:
             (room_seed_name, channel_id),
         )
 
+    async def update_resolved_port(self, channel_id: int, host: str, port: int) -> None:
+        await self.db.execute(
+            """
+            UPDATE sessions
+            SET host = ?, port = ?
+            WHERE channel_id = ?
+            """,
+            (host, port, channel_id),
+        )
+
     async def delete(self, channel_id: int) -> int:
         exists = await self.db.fetchone(
             "SELECT channel_id FROM sessions WHERE channel_id = ?",
@@ -123,6 +138,11 @@ class Sessions:
         return 1
 
     def _row_to_record(self, row) -> tuple[SessionRecord, str]:
+        try:
+            room_url = str(row["room_url"]) if row["room_url"] is not None else None
+        except (IndexError, KeyError, ValueError):
+            room_url = None
+
         return (
             SessionRecord(
                 channel_id=int(row["channel_id"]),
@@ -135,6 +155,7 @@ class Sessions:
                 room_seed_name=(
                     None if row["room_seed_name"] is None else str(row["room_seed_name"])
                 ),
+                room_url=room_url,
             ),
             self.crypto.decrypt(row["password_enc"]),
         )

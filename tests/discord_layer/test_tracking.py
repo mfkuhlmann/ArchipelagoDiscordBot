@@ -7,7 +7,15 @@ async def test_track_rejects_non_moderator(cogs_setup):
     bot, _, _ = cogs_setup
     cog = TrackingCog(bot)
     interaction = make_interaction(is_mod=False)
-    await cog.track.callback(cog, interaction, "localhost", 38281, "Meow", "embed", "")
+    await cog.track.callback(
+        cog,
+        interaction,
+        slot="Meow",
+        host="localhost",
+        port=38281,
+        message_style="embed",
+        password="",
+    )
     assert not bot.session_manager.has_session(100)
 
 
@@ -15,7 +23,15 @@ async def test_track_starts_session(cogs_setup):
     bot, _, _ = cogs_setup
     cog = TrackingCog(bot)
     interaction = make_interaction()
-    await cog.track.callback(cog, interaction, "localhost", 38281, "Meow", "embed", "")
+    await cog.track.callback(
+        cog,
+        interaction,
+        slot="Meow",
+        host="localhost",
+        port=38281,
+        message_style="embed",
+        password="",
+    )
     assert bot.session_manager.has_session(100)
 
 
@@ -63,14 +79,30 @@ async def test_track_handles_crypto_error(cogs_setup):
     bot.session_manager.track = boom
     cog = TrackingCog(bot)
     interaction = make_interaction()
-    await cog.track.callback(cog, interaction, "localhost", 38281, "Meow", "embed", "secret")
-    assert interaction.response.send_message.await_args.kwargs["ephemeral"] is True
+    await cog.track.callback(
+        cog,
+        interaction,
+        slot="Meow",
+        host="localhost",
+        port=38281,
+        message_style="embed",
+        password="secret",
+    )
+    assert interaction.followup.send.await_args.kwargs["ephemeral"] is True
 
 
 async def test_track_persists_plain_message_style(cogs_setup):
     bot, _, _ = cogs_setup
     cog = TrackingCog(bot)
     interaction = make_interaction()
-    await cog.track.callback(cog, interaction, "localhost", 38281, "Meow", "plain", "")
+    await cog.track.callback(
+        cog,
+        interaction,
+        slot="Meow",
+        host="localhost",
+        port=38281,
+        message_style="plain",
+        password="",
+    )
     record, _ = await bot.session_manager.sessions.get(100)
     assert record.message_style == "plain"

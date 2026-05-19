@@ -23,13 +23,23 @@ from archibot.session.manager import SessionManager
 
 
 class FakeTrackerSession:
-    def __init__(self, record, password, on_unlock, on_failure, on_state_change, on_room_info):
+    def __init__(
+        self,
+        record,
+        password,
+        on_unlock,
+        on_failure,
+        on_state_change,
+        on_room_info,
+        on_resolved=None,
+    ):
         self.record = record
         self.password = password
         self.on_unlock = on_unlock
         self.on_failure = on_failure
         self.on_state_change = on_state_change
         self.on_room_info = on_room_info
+        self.on_resolved = on_resolved
         self.state = "RUNNING"
         self.players = ["Meow", "Bork", "Zed"]
 
@@ -66,7 +76,8 @@ def make_interaction(
         guild_id=guild_id,
         channel_id=channel_id,
         user=user,
-        response=SimpleNamespace(send_message=AsyncMock()),
+        response=SimpleNamespace(send_message=AsyncMock(), defer=AsyncMock()),
+        followup=SimpleNamespace(send=AsyncMock()),
     )
 
 

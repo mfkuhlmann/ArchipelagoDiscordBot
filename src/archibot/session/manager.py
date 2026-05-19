@@ -89,14 +89,26 @@ class SessionManager:
         *,
         channel_id: int,
         guild_id: int,
-        host: str,
-        port: int,
+        host: str | None = None,
+        port: int | None = None,
         slot_name: str,
         message_style: str = "embed",
         password: str = "",
+        room_url: str | None = None,
     ) -> None:
         if channel_id in self._sessions:
             raise ValueError("This channel is already tracking a session")
+
+        if room_url:
+            from archibot.session.tracker_session import resolve_room_url
+            try:
+                scheme, resolved_host, resolved_port = await resolve_room_url(room_url)
+                host = resolved_host
+                port = resolved_port
+            except Exception as exc:
+                raise ValueError(f"Could not resolve room URL: {exc}")
+        elif not host or port is None:
+            raise ValueError("Must provide either 'url' or both 'host' and 'port'")
 
         record = await self.sessions.upsert(
             channel_id=channel_id,
@@ -106,6 +118,7 @@ class SessionManager:
             slot_name=slot_name,
             message_style=message_style,
             password=password,
+            room_url=room_url,
         )
         await self._start_session(record, password)
 
@@ -143,9 +156,21 @@ class SessionManager:
                 record.channel_id,
                 room_seed_name,
             ),
+            on_resolved=lambda host, port: self._on_resolved(
+                record.channel_id,
+                host,
+                port,
+            ),
         )
         self._sessions[record.channel_id] = session
         session.start()
+
+    async def _on_resolved(self, channel_id: int, host: str, port: int) -> None:
+        record = self._session_records.get(channel_id)
+        if record is not None:
+            updated_record = replace(record, host=host, port=port)
+            self._session_records[channel_id] = updated_record
+        await self.sessions.update_resolved_port(channel_id, host, port)
 
     async def _set_room_seed_name(self, channel_id: int, room_seed_name: str) -> None:
         record = self._session_records.get(channel_id)

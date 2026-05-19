@@ -39,6 +39,7 @@ async def test_sessions_columns(db):
         "room_seed_name",
         "password_enc",
         "created_at",
+        "room_url",
     }
 
 

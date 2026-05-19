@@ -7,9 +7,18 @@ from archibot.persistence.raspberry_counts import RaspberryCount
 from archibot.persistence.sessions import SessionRecord
 
 
-def track_error_embed(host: str, port: int, slot: str, error: Exception) -> discord.Embed:
+def track_error_embed(
+    host: str | None,
+    port: int | None,
+    slot: str,
+    error: Exception,
+    room_url: str | None = None,
+) -> discord.Embed:
     embed = discord.Embed(title="Unable to start tracking", color=discord.Color.red())
-    embed.add_field(name="Host", value=f"{host}:{port}", inline=False)
+    if room_url:
+        embed.add_field(name="URL", value=room_url, inline=False)
+    if host and port is not None:
+        embed.add_field(name="Host", value=f"{host}:{port}", inline=False)
     embed.add_field(name="Slot", value=slot, inline=False)
     embed.add_field(name="Error", value=str(error) or type(error).__name__, inline=False)
     return embed
@@ -40,6 +49,8 @@ def terminal_failure_embed(
         description="Use /track to retry or /status to inspect.",
         color=discord.Color.red(),
     )
+    if record.room_url:
+        embed.add_field(name="URL", value=record.room_url, inline=False)
     embed.add_field(name="Host", value=f"{record.host}:{record.port}", inline=False)
     embed.add_field(name="Slot", value=record.slot_name, inline=False)
     embed.add_field(name="Last error", value=type(error).__name__, inline=False)

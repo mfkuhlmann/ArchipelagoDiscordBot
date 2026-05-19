@@ -22,6 +22,7 @@ SCHEMA = [
         slot_name       TEXT    NOT NULL,
         message_style   TEXT    NOT NULL DEFAULT 'embed',
         room_seed_name  TEXT,
+        room_url        TEXT,
         password_enc    BLOB,
         created_at      TEXT    NOT NULL
     )
@@ -88,6 +89,7 @@ class Database:
             await self.conn.execute(statement)
         await self._ensure_sessions_message_style_column()
         await self._ensure_sessions_room_seed_name_column()
+        await self._ensure_sessions_room_url_column()
         await self._ensure_raspberry_counts_room_key()
         row = await self.fetchone("SELECT version FROM schema_version")
         if row is None:
@@ -109,6 +111,13 @@ class Database:
         if "room_seed_name" in columns:
             return
         await self.conn.execute("ALTER TABLE sessions ADD COLUMN room_seed_name TEXT")
+
+    async def _ensure_sessions_room_url_column(self) -> None:
+        info = await self.fetchall("PRAGMA table_info(sessions)")
+        columns = {row["name"] for row in info}
+        if "room_url" in columns:
+            return
+        await self.conn.execute("ALTER TABLE sessions ADD COLUMN room_url TEXT")
 
     async def _ensure_raspberry_counts_room_key(self) -> None:
         info = await self.fetchall("PRAGMA table_info(raspberry_counts)")
