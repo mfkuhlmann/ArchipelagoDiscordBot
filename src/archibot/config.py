@@ -18,7 +18,7 @@ class Config:
     log_level: str
 
     @classmethod
-    def from_env(cls) -> "Config":
+    def from_env(cls) -> Config:
         token = os.environ.get("DISCORD_TOKEN")
         if not token:
             raise ConfigError("DISCORD_TOKEN must be set")

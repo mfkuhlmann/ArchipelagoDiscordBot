@@ -49,7 +49,7 @@ class ArchipelagoClient:
         self.data_package: dict[str, Any] = {}
         self._needs_connect = False
         self._needs_data_package = False
-        self._socket = None
+        self._socket: websockets.ClientConnection | None = None
 
     @property
     def players(self) -> list[str]:
@@ -128,7 +128,8 @@ class ArchipelagoClient:
             self._socket = socket
             async for raw_frame in socket:
                 previous_seed_name = self.seed_name
-                events = self.feed(raw_frame)
+                frame_str = raw_frame.decode("utf-8") if isinstance(raw_frame, bytes) else raw_frame
+                events = self.feed(frame_str)
                 if (
                     self.on_room_info is not None
                     and self.seed_name is not None

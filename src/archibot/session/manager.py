@@ -201,7 +201,7 @@ class SessionManager:
             while True:
                 try:
                     next_event = await asyncio.wait_for(queue.get(), timeout=2)
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     break
                 batch.append(next_event)
 

@@ -71,7 +71,10 @@ class ArchibotBot(commands.Bot):
         channel = self.get_channel(channel_id)
         if channel is None:
             channel = await self.fetch_channel(channel_id)
-        await channel.send(content=content, embed=embed)
+        if isinstance(channel, discord.abc.Messageable):
+            await channel.send(content=content, embed=embed)  # type: ignore[arg-type]
+        else:
+            log.warning("Channel %s is not messageable", channel_id)
 
     async def _post_failure(
         self,

@@ -68,7 +68,7 @@ async def resolve_room_url(room_url: str) -> tuple[str, str, int]:
     async with aiohttp.ClientSession() as session:
         # 1. Wake up the room
         try:
-            async with session.get(room_url, timeout=5) as resp:
+            async with session.get(room_url, timeout=aiohttp.ClientTimeout(total=5)) as resp:
                 await resp.read()
         except Exception as exc:
             log.warning(f"Wake up request to {room_url} failed: {exc}")
@@ -77,7 +77,7 @@ async def resolve_room_url(room_url: str) -> tuple[str, str, int]:
         status_url = f"{scheme_http}://{host}/api/room_status/{room_uuid}"
         for attempt in range(5):
             try:
-                async with session.get(status_url, timeout=5) as resp:
+                async with session.get(status_url, timeout=aiohttp.ClientTimeout(total=5)) as resp:
                     if resp.status == 200:
                         data = await resp.json()
                         port = data.get("last_port")
@@ -86,7 +86,7 @@ async def resolve_room_url(room_url: str) -> tuple[str, str, int]:
                         elif port == -1:
                             # Port -1 means WebHost failed to spin up.
                             # Send wake-up again
-                            async with session.get(room_url, timeout=5) as r:
+                            async with session.get(room_url, timeout=aiohttp.ClientTimeout(total=5)) as r:
                                 await r.read()
                     else:
                         log.warning(
