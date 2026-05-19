@@ -56,62 +56,6 @@ def parse_room_url(url: str) -> tuple[str, str, str] | None:
         return None
 
 
-class TrackerSession:
-    """Owns one AP WebSocket session with persistent transient retries."""
-
-    def __init__(
-        self,
-        record: SessionRecord,
-        password: str,
-        on_unlock: UnlockHandler,
-        on_failure: FailureHandler,
-        on_state_change: StateHandler | None = None,
-        on_room_info: RoomInfoHandler | None = None,
-        client_factory: Callable[..., ArchipelagoClient] = ArchipelagoClient,
-        on_resolved: ResolvedHandler | None = None,
-    ) -> None:
-        self.record = record
-        self.password = password
-        self.on_unlock = on_unlock
-        self.on_failure = on_failure
-        self.on_state_change = on_state_change
-        self.on_room_info = on_room_info
-        self.client_factory = client_factory
-        self.on_resolved = on_resolved
-        self.state = "DISCONNECTED"
-        self._task: asyncio.Task[None] | None = None
-        self._stop_event = asyncio.Event()
-        self._client: ArchipelagoClient | None = None
-
-    def start(self) -> asyncio.Task[None]:
-        if self._task is None:
-            self._task = asyncio.create_task(self._run(), name=f"tracker-{self.record.channel_id}")
-        return self._task
-
-    async def stop(self) -> None:
-        self._stop_event.set()
-        if self._client is not None:
-            await self._client.close()
-        if self._task is not None:
-            self._task.cancel()
-            try:
-                await self._task
-            except asyncio.CancelledError:
-                pass
-            self._task = None
-        await self._set_state("DISCONNECTED")
-
-    @property
-    def players(self) -> list[str]:
-        if self._client is None:
-            return []
-        return self._client.players
-
-    async def _set_state(self, state: str) -> None:
-        self.state = state
-        if self.on_state_change is not None:
-            await self.on_state_change(state)
-
 async def resolve_room_url(room_url: str) -> tuple[str, str, int]:
     """Wakes up the room and resolves its current scheme, host, and port."""
     parsed_info = parse_room_url(room_url)
