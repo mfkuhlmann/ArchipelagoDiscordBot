@@ -205,7 +205,7 @@ class SessionManager:
                     break
                 batch.append(next_event)
 
-            rendered: list[tuple[UnlockEvent, int | None]] = []
+            rendered: list[tuple[UnlockEvent, list[int]]] = []
             for queued_event in batch:
                 if queued_event.item_name.casefold() == "raspberry":
                     await self.raspberry_counts.increment(
@@ -229,15 +229,17 @@ class SessionManager:
                 await self.post_message(channel_id=channel_id, content=content, embed=embed)
                 continue
 
-            for queued_event, user_id in rendered:
+            for queued_event, user_ids in rendered:
                 if self._session_records[channel_id].message_style == "plain":
                     await self.post_message(
                         channel_id=channel_id,
-                        content=format_unlock(queued_event, user_id),
+                        content=format_unlock(queued_event, user_ids),
                     )
                     continue
+                mentions = [mention_for_user(uid) for uid in user_ids]
+                content = " ".join(m for m in mentions if m) or None
                 await self.post_message(
                     channel_id=channel_id,
-                    content=mention_for_user(user_id),
-                    embed=unlock_embed(queued_event, user_id),
+                    content=content,
+                    embed=unlock_embed(queued_event, user_ids),
                 )

@@ -7,15 +7,15 @@ async def test_link_stores_caller_id(cogs_setup):
     cog = LinkingCog(bot)
     interaction = make_interaction(user_id=42, guild_id=10)
     await cog.link.callback(cog, interaction, slot="Meow")
-    assert await bot.session_manager.slot_links.get(10, "Meow") == 42
+    assert await bot.session_manager.slot_links.get(10, "Meow") == [42]
 
 
-async def test_link_updates_existing(cogs_setup):
+async def test_link_allows_multiple(cogs_setup):
     bot, _, _ = cogs_setup
     cog = LinkingCog(bot)
     await cog.link.callback(cog, make_interaction(user_id=42, guild_id=10), slot="Meow")
     await cog.link.callback(cog, make_interaction(user_id=99, guild_id=10), slot="Meow")
-    assert await bot.session_manager.slot_links.get(10, "Meow") == 99
+    assert await bot.session_manager.slot_links.get(10, "Meow") == [42, 99]
 
 
 async def test_unlink_only_removes_caller_link(cogs_setup):
@@ -23,7 +23,7 @@ async def test_unlink_only_removes_caller_link(cogs_setup):
     cog = LinkingCog(bot)
     await cog.link.callback(cog, make_interaction(user_id=42, guild_id=10), slot="Meow")
     await cog.unlink.callback(cog, make_interaction(user_id=99, guild_id=10), slot="Meow")
-    assert await bot.session_manager.slot_links.get(10, "Meow") == 42
+    assert await bot.session_manager.slot_links.get(10, "Meow") == [42]
 
 
 async def test_unlink_no_slot_removes_all_for_user(cogs_setup):
@@ -32,8 +32,8 @@ async def test_unlink_no_slot_removes_all_for_user(cogs_setup):
     await cog.link.callback(cog, make_interaction(user_id=42, guild_id=10), slot="Meow")
     await cog.link.callback(cog, make_interaction(user_id=42, guild_id=10), slot="Bork")
     await cog.unlink.callback(cog, make_interaction(user_id=42, guild_id=10), slot=None)
-    assert await bot.session_manager.slot_links.get(10, "Meow") is None
-    assert await bot.session_manager.slot_links.get(10, "Bork") is None
+    assert await bot.session_manager.slot_links.get(10, "Meow") == []
+    assert await bot.session_manager.slot_links.get(10, "Bork") == []
 
 
 async def test_links_lists_guild_mappings(cogs_setup):
@@ -62,5 +62,5 @@ async def test_players_reflect_link_and_mute_state(cogs_setup):
     interaction = make_interaction(guild_id=10)
     await cog.players.callback(cog, interaction)
     content = interaction.response.send_message.await_args.args[0]
-    assert "[linked] `Meow`" in content
+    assert "[linked] `Meow` -> <@42>" in content
     assert "[muted] `Bork`" in content

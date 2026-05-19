@@ -24,18 +24,17 @@ class SlotLinks:
             """
             INSERT INTO slot_links (guild_id, slot_name, discord_user_id, created_at)
             VALUES (?, ?, ?, ?)
-            ON CONFLICT(guild_id, slot_name) DO UPDATE
-            SET discord_user_id = excluded.discord_user_id
+            ON CONFLICT(guild_id, slot_name, discord_user_id) DO NOTHING
             """,
             (guild_id, slot_name, discord_user_id, datetime.now(UTC).isoformat()),
         )
 
-    async def get(self, guild_id: int, slot_name: str) -> int | None:
-        row = await self.db.fetchone(
+    async def get(self, guild_id: int, slot_name: str) -> list[int]:
+        rows = await self.db.fetchall(
             "SELECT discord_user_id FROM slot_links WHERE guild_id = ? AND slot_name = ?",
             (guild_id, slot_name),
         )
-        return None if row is None else int(row["discord_user_id"])
+        return [int(row["discord_user_id"]) for row in rows]
 
     async def remove(self, guild_id: int, slot_name: str, discord_user_id: int) -> int:
         before = await self.db.fetchone(

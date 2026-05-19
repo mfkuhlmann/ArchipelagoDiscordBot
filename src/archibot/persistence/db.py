@@ -10,7 +10,7 @@ SCHEMA = [
         slot_name       TEXT    NOT NULL,
         discord_user_id INTEGER NOT NULL,
         created_at      TEXT    NOT NULL,
-        PRIMARY KEY (guild_id, slot_name)
+        PRIMARY KEY (guild_id, slot_name, discord_user_id)
     )
     """,
     """
@@ -91,6 +91,7 @@ class Database:
         await self._ensure_sessions_room_seed_name_column()
         await self._ensure_sessions_room_url_column()
         await self._ensure_raspberry_counts_room_key()
+        await self._ensure_slot_links_pk()
         row = await self.fetchone("SELECT version FROM schema_version")
         if row is None:
             await self.conn.execute("INSERT INTO schema_version (version) VALUES (1)")
@@ -154,3 +155,29 @@ class Database:
         )
         await self.conn.execute("DROP TABLE raspberry_counts")
         await self.conn.execute("ALTER TABLE raspberry_counts_new RENAME TO raspberry_counts")
+
+    async def _ensure_slot_links_pk(self) -> None:
+        info = await self.fetchall("PRAGMA table_info(slot_links)")
+        discord_user_id_row = next((row for row in info if row["name"] == "discord_user_id"), None)
+        if discord_user_id_row is not None and discord_user_id_row["pk"] > 0:
+            return
+
+        await self.conn.execute(
+            """
+            CREATE TABLE slot_links_new (
+                guild_id        INTEGER NOT NULL,
+                slot_name       TEXT    NOT NULL,
+                discord_user_id INTEGER NOT NULL,
+                created_at      TEXT    NOT NULL,
+                PRIMARY KEY (guild_id, slot_name, discord_user_id)
+            )
+            """
+        )
+        await self.conn.execute(
+            """
+            INSERT INTO slot_links_new (guild_id, slot_name, discord_user_id, created_at)
+            SELECT guild_id, slot_name, discord_user_id, created_at FROM slot_links
+            """
+        )
+        await self.conn.execute("DROP TABLE slot_links")
+        await self.conn.execute("ALTER TABLE slot_links_new RENAME TO slot_links")

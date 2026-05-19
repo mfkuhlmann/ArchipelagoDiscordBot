@@ -138,4 +138,4 @@ class TrackingCog(commands.Cog):
             game="A Link to the Past",
             flags=0b001,
         )
-        await interaction.response.send_message(format_unlock(event, None))
+        await interaction.response.send_message(format_unlock(event, []))

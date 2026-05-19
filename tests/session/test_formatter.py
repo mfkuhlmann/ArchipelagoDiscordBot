@@ -21,13 +21,13 @@ def make_event(receiver: str = "Bork") -> UnlockEvent:
 
 
 def test_format_unlock_uses_mention_when_available():
-    text = format_unlock(make_event(), 123)
+    text = format_unlock(make_event(), [123])
     assert "<@123>" in text
     assert "**Master Sword**" in text
 
 
 def test_unlock_embed_uses_color_and_location():
-    embed = unlock_embed(make_event(), 123)
+    embed = unlock_embed(make_event(), [123])
     assert embed.title == "🟣 Master Sword"
     assert embed.description == "Bork got an item from Meow's A Link to the Past"
     assert embed.fields[0].value == "Eastern Palace - Big Chest"
@@ -35,7 +35,7 @@ def test_unlock_embed_uses_color_and_location():
 
 
 def test_format_unlock_batch_hoists_mentions_into_content_and_embed():
-    content, embed = format_unlocks_batch([(make_event("Bork"), 123), (make_event("Zed"), 456)])
+    content, embed = format_unlocks_batch([(make_event("Bork"), [123]), (make_event("Zed"), [456])])
     assert content == "<@123> <@456>"
     assert embed.title == "2 unlocks"
     assert "Bork" in embed.description

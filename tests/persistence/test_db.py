@@ -108,3 +108,48 @@ async def test_migrate_converts_channel_raspberry_counts_to_room_keys():
         ]
     finally:
         await database.close()
+
+
+async def test_migrate_converts_slot_links_primary_key():
+    database = Database(":memory:")
+    await database.connect()
+    try:
+        await database.conn.execute(
+            """
+            CREATE TABLE slot_links (
+                guild_id        INTEGER NOT NULL,
+                slot_name       TEXT    NOT NULL,
+                discord_user_id INTEGER NOT NULL,
+                created_at      TEXT    NOT NULL,
+                PRIMARY KEY (guild_id, slot_name)
+            )
+            """
+        )
+        await database.conn.execute(
+            """
+            INSERT INTO slot_links (guild_id, slot_name, discord_user_id, created_at)
+            VALUES (10, 'Meow', 42, 'now')
+            """
+        )
+        await database.conn.commit()
+
+        await database.migrate()
+
+        info = await database.fetchall("PRAGMA table_info(slot_links)")
+        pk_cols = {row["name"] for row in info if row["pk"] > 0}
+        assert pk_cols == {"guild_id", "slot_name", "discord_user_id"}
+
+        await database.conn.execute(
+            """
+            INSERT INTO slot_links (guild_id, slot_name, discord_user_id, created_at)
+            VALUES (10, 'Meow', 99, 'later')
+            """
+        )
+        await database.conn.commit()
+
+        rows = await database.fetchall(
+            "SELECT discord_user_id FROM slot_links WHERE guild_id = 10 AND slot_name = 'Meow' ORDER BY discord_user_id"
+        )
+        assert [row["discord_user_id"] for row in rows] == [42, 99]
+    finally:
+        await database.close()

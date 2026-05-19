@@ -58,7 +58,15 @@ class LinkingCog(commands.Cog):
         if not rows:
             await interaction.response.send_message("No links registered in this guild.")
             return
-        body = "\n".join(f"• `{row.slot_name}` -> <@{row.discord_user_id}>" for row in rows)
+        from collections import defaultdict
+        grouped = defaultdict(list)
+        for row in rows:
+            grouped[row.slot_name].append(row.discord_user_id)
+        
+        body = "\n".join(
+            f"• `{slot}` -> " + ", ".join(f"<@{uid}>" for uid in uids)
+            for slot, uids in sorted(grouped.items())
+        )
         await interaction.response.send_message(body)
 
     @app_commands.command(name="players", description="List slots for the active session.")
@@ -67,13 +75,25 @@ class LinkingCog(commands.Cog):
         if not players:
             await interaction.response.send_message("No active session in this channel.")
             return
-        links = {
-            row.slot_name: row.discord_user_id
-            for row in await self.bot.session_manager.slot_links.list_by_guild(interaction.guild_id)
-        }
+        from collections import defaultdict
+        links = defaultdict(list)
+        for row in await self.bot.session_manager.slot_links.list_by_guild(interaction.guild_id):
+            links[row.slot_name].append(row.discord_user_id)
         muted = set(await self.bot.session_manager.muted_slots.list_for_channel(interaction.channel_id))
         lines = []
         for player in players:
-            status = "[muted]" if player in muted else "[linked]" if player in links else "[unlinked]"
-            lines.append(f"{status} `{player}`")
+            status_parts = []
+            if player in muted:
+                status_parts.append("[muted]")
+            uids = links.get(player)
+            if uids:
+                status_parts.append("[linked]")
+                status_str = " ".join(status_parts)
+                mentions_str = ", ".join(f"<@{uid}>" for uid in uids)
+                lines.append(f"{status_str} `{player}` -> {mentions_str}")
+            else:
+                if not status_parts:
+                    status_parts.append("[unlinked]")
+                status_str = " ".join(status_parts)
+                lines.append(f"{status_str} `{player}`")
         await interaction.response.send_message("\n".join(lines))
