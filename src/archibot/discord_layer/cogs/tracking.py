@@ -54,7 +54,7 @@ class TrackingCog(commands.Cog):
             return
 
         # Defer interaction because resolving room URL can take a few seconds
-        await interaction.response.defer(ephemeral=True)
+        await interaction.response.defer(ephemeral=False)
 
         try:
             await self.bot.session_manager.track(
