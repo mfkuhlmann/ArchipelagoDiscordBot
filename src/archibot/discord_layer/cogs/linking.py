@@ -22,6 +22,19 @@ class LinkingCog(commands.Cog):
             ephemeral=True,
         )
 
+    @link.autocomplete("slot")
+    async def link_slot_autocomplete(
+        self,
+        interaction: discord.Interaction,
+        current: str,
+    ) -> list[app_commands.Choice[str]]:
+        players = self.bot.session_manager.players_for_channel(interaction.channel_id)
+        return [
+            app_commands.Choice(name=player, value=player)
+            for player in players
+            if current.lower() in player.lower()
+        ][:25]
+
     @app_commands.command(name="unlink", description="Remove one or all of your links.")
     async def unlink(
         self,
@@ -51,6 +64,24 @@ class LinkingCog(commands.Cog):
                 f"No link owned by you for `{slot}`.",
                 ephemeral=True,
             )
+
+    @unlink.autocomplete("slot")
+    async def unlink_slot_autocomplete(
+        self,
+        interaction: discord.Interaction,
+        current: str,
+    ) -> list[app_commands.Choice[str]]:
+        links = await self.bot.session_manager.slot_links.list_by_guild(interaction.guild_id)
+        user_slots = [
+            link.slot_name
+            for link in links
+            if link.discord_user_id == interaction.user.id
+        ]
+        return [
+            app_commands.Choice(name=slot, value=slot)
+            for slot in user_slots
+            if current.lower() in slot.lower()
+        ][:25]
 
     @app_commands.command(name="links", description="List slot links in this guild.")
     async def links(self, interaction: discord.Interaction) -> None:

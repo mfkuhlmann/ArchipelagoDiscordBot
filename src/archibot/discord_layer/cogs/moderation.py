@@ -26,6 +26,20 @@ class ModerationCog(commands.Cog):
         await self.bot.session_manager.muted_slots.mute(interaction.channel_id, slot)
         await interaction.response.send_message(f"Muted `{slot}` in this channel.", ephemeral=True)
 
+    @mute.autocomplete("slot")
+    async def mute_slot_autocomplete(
+        self,
+        interaction: discord.Interaction,
+        current: str,
+    ) -> list[app_commands.Choice[str]]:
+        players = self.bot.session_manager.players_for_channel(interaction.channel_id)
+        muted = set(await self.bot.session_manager.muted_slots.list_for_channel(interaction.channel_id))
+        return [
+            app_commands.Choice(name=player, value=player)
+            for player in players
+            if player not in muted and current.lower() in player.lower()
+        ][:25]
+
     @app_commands.command(name="unmute", description="Unmute a slot for this channel.")
     async def unmute(self, interaction: discord.Interaction, slot: str) -> None:
         if not self._check_mod(interaction):
@@ -39,3 +53,16 @@ class ModerationCog(commands.Cog):
             await interaction.response.send_message(f"Un-muted `{slot}`.", ephemeral=True)
         else:
             await interaction.response.send_message(f"`{slot}` wasn't muted.", ephemeral=True)
+
+    @unmute.autocomplete("slot")
+    async def unmute_slot_autocomplete(
+        self,
+        interaction: discord.Interaction,
+        current: str,
+    ) -> list[app_commands.Choice[str]]:
+        muted = await self.bot.session_manager.muted_slots.list_for_channel(interaction.channel_id)
+        return [
+            app_commands.Choice(name=slot, value=slot)
+            for slot in muted
+            if current.lower() in slot.lower()
+        ][:25]
