@@ -1,4 +1,3 @@
-import pytest
 from archibot.discord_layer.cogs.linking import LinkingCog
 from archibot.discord_layer.cogs.moderation import ModerationCog
 from tests.conftest import make_interaction

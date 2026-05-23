@@ -1,10 +1,14 @@
 import discord
 
-from archibot.events import UnlockEvent
+from archibot.events import HintEvent, MilestoneEvent, UnlockEvent
 from archibot.session.formatter import (
     color_for_flags,
+    format_hint,
+    format_milestone,
     format_unlock,
     format_unlocks_batch,
+    hint_embed,
+    milestone_embed,
     unlock_embed,
 )
 
@@ -46,3 +50,39 @@ def test_color_for_flags_uses_circle_mapping():
     assert color_for_flags(0b001) == discord.Color.purple()
     assert color_for_flags(0b010) == discord.Color.blue()
     assert color_for_flags(0b100) == discord.Color.red()
+
+
+def test_format_milestone_uses_mention_and_verb():
+    event = MilestoneEvent("Meow", "A Link to the Past", "goal")
+    text = format_milestone(event, [123])
+    assert "<@123>" in text
+    assert "completed their goal" in text
+
+
+def test_milestone_embed_color_per_kind():
+    assert (
+        milestone_embed(MilestoneEvent("Meow", "Game", "goal")).color
+        == discord.Color.gold()
+    )
+    assert (
+        milestone_embed(MilestoneEvent("Meow", "Game", "release")).color
+        == discord.Color.green()
+    )
+    assert (
+        milestone_embed(MilestoneEvent("Meow", "Game", "collect")).color
+        == discord.Color.blue()
+    )
+
+
+def test_format_hint_distinguishes_pending_and_found():
+    pending = HintEvent("Bork", "Meow", "Bow", "Hyrule", "Game", 1, False)
+    found = HintEvent("Bork", "Meow", "Bow", "Hyrule", "Game", 1, True)
+    assert "💡 Hint:" in format_hint(pending, [])
+    assert "🟢 Hint found" in format_hint(found, [])
+
+
+def test_hint_embed_color_changes_when_found():
+    pending = HintEvent("Bork", "Meow", "Bow", "Hyrule", "Game", 1, False)
+    found = HintEvent("Bork", "Meow", "Bow", "Hyrule", "Game", 1, True)
+    assert hint_embed(pending).color == discord.Color.orange()
+    assert hint_embed(found).color == discord.Color.green()

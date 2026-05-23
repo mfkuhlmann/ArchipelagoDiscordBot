@@ -1,5 +1,6 @@
 import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
+
 import pytest
 
 from archibot.persistence.sessions import SessionRecord
@@ -120,7 +121,7 @@ async def test_tracker_session_resolves_url_and_connects():
     )
 
     on_resolved = AsyncMock()
-    on_unlock = AsyncMock()
+    on_event = AsyncMock()
     on_failure = AsyncMock()
 
     class MockClient:
@@ -145,7 +146,7 @@ async def test_tracker_session_resolves_url_and_connects():
         session = TrackerSession(
             record=record,
             password="",
-            on_unlock=on_unlock,
+            on_event=on_event,
             on_failure=on_failure,
             on_resolved=on_resolved,
             client_factory=MockClient,

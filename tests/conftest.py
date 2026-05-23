@@ -13,8 +13,10 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
+from archibot.persistence.channel_event_prefs import ChannelEventPrefs
 from archibot.persistence.crypto import PasswordCrypto
 from archibot.persistence.db import Database
+from archibot.persistence.hints import Hints
 from archibot.persistence.muted_slots import MutedSlots
 from archibot.persistence.raspberry_counts import RaspberryCounts
 from archibot.persistence.sessions import Sessions
@@ -27,7 +29,7 @@ class FakeTrackerSession:
         self,
         record,
         password,
-        on_unlock,
+        on_event,
         on_failure,
         on_state_change,
         on_room_info,
@@ -35,7 +37,7 @@ class FakeTrackerSession:
     ):
         self.record = record
         self.password = password
-        self.on_unlock = on_unlock
+        self.on_event = on_event
         self.on_failure = on_failure
         self.on_state_change = on_state_change
         self.on_room_info = on_room_info
@@ -93,6 +95,8 @@ async def cogs_setup(db: Database):
         password_crypto=PasswordCrypto(None),
         post_message=post_message,
         post_failure=post_failure,
+        channel_event_prefs=ChannelEventPrefs(db),
+        hints=Hints(db),
         session_factory=FakeTrackerSession,
     )
     bot = SimpleNamespace(

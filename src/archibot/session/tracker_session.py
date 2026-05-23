@@ -15,14 +15,14 @@ import websockets
 
 from archibot.archipelago.client import ArchipelagoClient
 from archibot.archipelago.protocol import ArchipelagoConnectionRefused
-from archibot.events import UnlockEvent
+from archibot.events import APDomainEvent
 from archibot.persistence.sessions import SessionRecord
 
 BACKOFF_SCHEDULE = [1, 2, 4, 8, 16, 32, 60]
 NON_RETRYABLE_ERRORS = {"InvalidSlot", "InvalidGame", "InvalidPassword"}
 
 log = logging.getLogger(__name__)
-UnlockHandler = Callable[[UnlockEvent], Awaitable[None]]
+EventHandler = Callable[[APDomainEvent], Awaitable[None]]
 FailureHandler = Callable[[Exception, int], Awaitable[None]]
 StateHandler = Callable[[str], Awaitable[None]]
 RoomInfoHandler = Callable[[str], Awaitable[None]]
@@ -106,7 +106,7 @@ class TrackerSession:
         self,
         record: SessionRecord,
         password: str,
-        on_unlock: UnlockHandler,
+        on_event: EventHandler,
         on_failure: FailureHandler,
         on_state_change: StateHandler | None = None,
         on_room_info: RoomInfoHandler | None = None,
@@ -115,7 +115,7 @@ class TrackerSession:
     ) -> None:
         self.record = record
         self.password = password
-        self.on_unlock = on_unlock
+        self.on_event = on_event
         self.on_failure = on_failure
         self.on_state_change = on_state_change
         self.on_room_info = on_room_info
@@ -176,7 +176,7 @@ class TrackerSession:
                     host,
                     port,
                     self.record.slot_name,
-                    on_unlock=self.on_unlock,
+                    on_event=self.on_event,
                     on_room_info=self.on_room_info,
                     scheme=scheme,
                 )

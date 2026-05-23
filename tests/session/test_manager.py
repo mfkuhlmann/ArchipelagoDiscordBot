@@ -3,8 +3,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from archibot.events import UnlockEvent
+from archibot.events import HintEvent, MilestoneEvent, UnlockEvent
+from archibot.persistence.channel_event_prefs import ChannelEventPrefs
 from archibot.persistence.crypto import PasswordCrypto
+from archibot.persistence.hints import Hints
 from archibot.persistence.muted_slots import MutedSlots
 from archibot.persistence.raspberry_counts import RaspberryCounts
 from archibot.persistence.sessions import Sessions
@@ -17,7 +19,7 @@ class FakeTrackerSession:
         self,
         record,
         password,
-        on_unlock,
+        on_event,
         on_failure,
         on_state_change,
         on_room_info,
@@ -25,7 +27,7 @@ class FakeTrackerSession:
     ):
         self.record = record
         self.password = password
-        self.on_unlock = on_unlock
+        self.on_event = on_event
         self.on_failure = on_failure
         self.on_state_change = on_state_change
         self.on_room_info = on_room_info
@@ -50,6 +52,8 @@ async def test_track_persists_and_creates_session(db):
         password_crypto=PasswordCrypto(None),
         post_message=AsyncMock(),
         post_failure=AsyncMock(),
+        channel_event_prefs=ChannelEventPrefs(db),
+        hints=Hints(db),
         session_factory=FakeTrackerSession,
     )
     await manager.track(
@@ -76,6 +80,8 @@ async def test_consumer_coalesces_three_events(db):
         password_crypto=PasswordCrypto(None),
         post_message=post_message,
         post_failure=AsyncMock(),
+        channel_event_prefs=ChannelEventPrefs(db),
+        hints=Hints(db),
         session_factory=FakeTrackerSession,
     )
     await manager.slot_links.upsert(10, "Bork", 123)
@@ -88,9 +94,9 @@ async def test_consumer_coalesces_three_events(db):
         message_style="embed",
     )
     event = UnlockEvent("Bork", "Meow", "Master Sword", "Eastern Palace", "A Link to the Past", 1)
-    await manager._queue_unlock(100, event)
-    await manager._queue_unlock(100, event)
-    await manager._queue_unlock(100, event)
+    await manager._queue_event(100, event)
+    await manager._queue_event(100, event)
+    await manager._queue_event(100, event)
     await asyncio.sleep(2.2)
     assert post_message.await_count == 1
     sent_content = post_message.await_args.kwargs["content"]
@@ -112,6 +118,8 @@ async def test_consumer_sends_single_unlock_as_embed(db):
         password_crypto=PasswordCrypto(None),
         post_message=post_message,
         post_failure=AsyncMock(),
+        channel_event_prefs=ChannelEventPrefs(db),
+        hints=Hints(db),
         session_factory=FakeTrackerSession,
     )
     await manager.slot_links.upsert(10, "Bork", 123)
@@ -124,7 +132,7 @@ async def test_consumer_sends_single_unlock_as_embed(db):
         message_style="embed",
     )
     event = UnlockEvent("Bork", "Meow", "Master Sword", "Eastern Palace", "A Link to the Past", 1)
-    await manager._queue_unlock(100, event)
+    await manager._queue_event(100, event)
     await asyncio.sleep(2.2)
     assert post_message.await_count == 1
     assert post_message.await_args.kwargs["content"] == "<@123>"
@@ -152,6 +160,8 @@ async def test_restore_sessions_rehydrates_from_db(db):
         password_crypto=PasswordCrypto(None),
         post_message=AsyncMock(),
         post_failure=AsyncMock(),
+        channel_event_prefs=ChannelEventPrefs(db),
+        hints=Hints(db),
         session_factory=FakeTrackerSession,
     )
     await manager.restore_sessions()
@@ -169,6 +179,8 @@ async def test_raspberry_counter_tracks_by_sender(db):
         password_crypto=PasswordCrypto(None),
         post_message=AsyncMock(),
         post_failure=AsyncMock(),
+        channel_event_prefs=ChannelEventPrefs(db),
+        hints=Hints(db),
         session_factory=FakeTrackerSession,
     )
     await manager.track(
@@ -179,9 +191,9 @@ async def test_raspberry_counter_tracks_by_sender(db):
         slot_name="Meow",
         message_style="embed",
     )
-    await manager._queue_unlock(100, UnlockEvent("Bork", "Meow", "Raspberry", "Loc 1", "Game", 0))
-    await manager._queue_unlock(100, UnlockEvent("Zed", "Meow", "Raspberry", "Loc 2", "Game", 0))
-    await manager._queue_unlock(100, UnlockEvent("Bork", "Bork", "Raspberry", "Loc 3", "Game", 0))
+    await manager._queue_event(100, UnlockEvent("Bork", "Meow", "Raspberry", "Loc 1", "Game", 0))
+    await manager._queue_event(100, UnlockEvent("Zed", "Meow", "Raspberry", "Loc 2", "Game", 0))
+    await manager._queue_event(100, UnlockEvent("Bork", "Bork", "Raspberry", "Loc 3", "Game", 0))
     await asyncio.sleep(2.2)
     total, counts = await manager.raspberry_summary(100)
     assert total == 3
@@ -199,6 +211,8 @@ async def test_raspberry_counter_survives_untrack_for_same_room(db):
         password_crypto=PasswordCrypto(None),
         post_message=AsyncMock(),
         post_failure=AsyncMock(),
+        channel_event_prefs=ChannelEventPrefs(db),
+        hints=Hints(db),
         session_factory=FakeTrackerSession,
     )
     await manager.track(
@@ -209,7 +223,7 @@ async def test_raspberry_counter_survives_untrack_for_same_room(db):
         slot_name="Meow",
         message_style="embed",
     )
-    await manager._queue_unlock(100, UnlockEvent("Bork", "Meow", "Raspberry", "Loc 1", "Game", 0))
+    await manager._queue_event(100, UnlockEvent("Bork", "Meow", "Raspberry", "Loc 1", "Game", 0))
     await asyncio.sleep(2.2)
     await manager.untrack(100)
     await manager.track(
@@ -236,6 +250,8 @@ async def test_raspberry_counter_uses_room_seed_when_known(db):
         password_crypto=PasswordCrypto(None),
         post_message=AsyncMock(),
         post_failure=AsyncMock(),
+        channel_event_prefs=ChannelEventPrefs(db),
+        hints=Hints(db),
         session_factory=FakeTrackerSession,
     )
     await manager.track(
@@ -248,7 +264,7 @@ async def test_raspberry_counter_uses_room_seed_when_known(db):
     )
     session = manager._sessions[100]
     await session.on_room_info("Seed A")
-    await manager._queue_unlock(100, UnlockEvent("Bork", "Meow", "Raspberry", "Loc 1", "Game", 0))
+    await manager._queue_event(100, UnlockEvent("Bork", "Meow", "Raspberry", "Loc 1", "Game", 0))
     await asyncio.sleep(2.2)
     await manager.untrack(100)
     await manager.track(
@@ -277,6 +293,8 @@ async def test_raspberry_counter_moves_host_port_count_to_seeded_room(db):
         password_crypto=PasswordCrypto(None),
         post_message=AsyncMock(),
         post_failure=AsyncMock(),
+        channel_event_prefs=ChannelEventPrefs(db),
+        hints=Hints(db),
         session_factory=FakeTrackerSession,
     )
     await manager.track(
@@ -287,7 +305,7 @@ async def test_raspberry_counter_moves_host_port_count_to_seeded_room(db):
         slot_name="Meow",
         message_style="embed",
     )
-    await manager._queue_unlock(100, UnlockEvent("Bork", "Meow", "Raspberry", "Loc 1", "Game", 0))
+    await manager._queue_event(100, UnlockEvent("Bork", "Meow", "Raspberry", "Loc 1", "Game", 0))
     await asyncio.sleep(2.2)
     session = manager._sessions[100]
     await session.on_room_info("Seed A")
@@ -309,6 +327,8 @@ async def test_consumer_sends_single_unlock_as_plain_text_when_configured(db):
         password_crypto=PasswordCrypto(None),
         post_message=post_message,
         post_failure=AsyncMock(),
+        channel_event_prefs=ChannelEventPrefs(db),
+        hints=Hints(db),
         session_factory=FakeTrackerSession,
     )
     await manager.slot_links.upsert(10, "Bork", 123)
@@ -321,9 +341,136 @@ async def test_consumer_sends_single_unlock_as_plain_text_when_configured(db):
         message_style="plain",
     )
     event = UnlockEvent("Bork", "Meow", "Master Sword", "Eastern Palace", "A Link to the Past", 1)
-    await manager._queue_unlock(100, event)
+    await manager._queue_event(100, event)
     await asyncio.sleep(2.2)
     assert post_message.await_count == 1
     assert "<@123>" in post_message.await_args.kwargs["content"]
     assert post_message.await_args.kwargs.get("embed") is None
+    await manager.close()
+
+
+async def _make_manager(db, post_message=None, *, message_style="embed"):
+    post_message = post_message or AsyncMock()
+    manager = SessionManager(
+        slot_links=SlotLinks(db),
+        sessions=Sessions(db, PasswordCrypto(None)),
+        muted_slots=MutedSlots(db),
+        raspberry_counts=RaspberryCounts(db),
+        password_crypto=PasswordCrypto(None),
+        post_message=post_message,
+        post_failure=AsyncMock(),
+        channel_event_prefs=ChannelEventPrefs(db),
+        hints=Hints(db),
+        session_factory=FakeTrackerSession,
+    )
+    await manager.track(
+        channel_id=100,
+        guild_id=10,
+        host="localhost",
+        port=38281,
+        slot_name="Meow",
+        message_style=message_style,
+    )
+    return manager, post_message
+
+
+@pytest.mark.asyncio
+async def test_milestone_is_silent_by_default(db):
+    manager, post_message = await _make_manager(db)
+    event = MilestoneEvent("Meow", "A Link to the Past", "goal")
+    await manager._queue_event(100, event)
+    await asyncio.sleep(2.2)
+    assert post_message.await_count == 0
+    await manager.close()
+
+
+@pytest.mark.asyncio
+async def test_milestone_posts_when_enabled(db):
+    manager, post_message = await _make_manager(db)
+    await manager.channel_event_prefs.enable(100, "goal")
+    event = MilestoneEvent("Meow", "A Link to the Past", "goal")
+    await manager._queue_event(100, event)
+    await asyncio.sleep(2.2)
+    assert post_message.await_count == 1
+    embed = post_message.await_args.kwargs["embed"]
+    assert "Goal" in embed.title
+    await manager.close()
+
+
+@pytest.mark.asyncio
+async def test_hint_persisted_even_when_disabled(db):
+    manager, post_message = await _make_manager(db)
+    event = HintEvent("Bork", "Meow", "Bow", "Hyrule", "Game", 1, False)
+    await manager._queue_event(100, event)
+    await asyncio.sleep(2.2)
+    # Not posted (hint kind disabled by default).
+    assert post_message.await_count == 0
+    # Still persisted so /hints works.
+    room_key = manager.room_key_for_channel(100)
+    rows = await manager.hints.open_for_channel(100, room_key)
+    assert len(rows) == 1
+    await manager.close()
+
+
+@pytest.mark.asyncio
+async def test_unlock_resolves_matching_open_hint(db):
+    manager, post_message = await _make_manager(db)
+    room_key = manager.room_key_for_channel(100)
+    hint = HintEvent("Bork", "Meow", "Bow", "Hyrule", "Game", 1, False)
+    unlock = UnlockEvent("Bork", "Meow", "Bow", "Hyrule", "Game", 1)
+    # Hint arrives in one batch, unlock in the next.
+    await manager._queue_event(100, hint)
+    await asyncio.sleep(2.2)
+    assert len(await manager.hints.open_for_channel(100, room_key)) == 1
+    await manager._queue_event(100, unlock)
+    await asyncio.sleep(2.2)
+    assert await manager.hints.open_for_channel(100, room_key) == []
+    await manager.close()
+
+
+@pytest.mark.asyncio
+async def test_within_batch_hint_resolution(db):
+    """Hint + fulfilling item in the same 2-second batch must still resolve."""
+    manager, post_message = await _make_manager(db)
+    room_key = manager.room_key_for_channel(100)
+    hint = HintEvent("Bork", "Meow", "Bow", "Hyrule", "Game", 1, False)
+    unlock = UnlockEvent("Bork", "Meow", "Bow", "Hyrule", "Game", 1)
+    # Order intentionally reversed; the consumer must sort hints first.
+    await manager._queue_event(100, unlock)
+    await manager._queue_event(100, hint)
+    await asyncio.sleep(2.2)
+    assert await manager.hints.open_for_channel(100, room_key) == []
+    await manager.close()
+
+
+@pytest.mark.asyncio
+async def test_mute_blocks_hint_and_milestone_for_slot(db):
+    manager, post_message = await _make_manager(db)
+    await manager.channel_event_prefs.enable(100, "hint")
+    await manager.channel_event_prefs.enable(100, "goal")
+    await manager.muted_slots.mute(100, "Bork")
+    await manager.muted_slots.mute(100, "Meow")
+    await manager._queue_event(
+        100, HintEvent("Bork", "Meow", "Bow", "Hyrule", "Game", 1, False)
+    )
+    await manager._queue_event(
+        100, MilestoneEvent("Meow", "Game", "goal")
+    )
+    await asyncio.sleep(2.2)
+    assert post_message.await_count == 0
+    await manager.close()
+
+
+@pytest.mark.asyncio
+async def test_batching_only_applies_to_unlocks(db):
+    manager, post_message = await _make_manager(db)
+    await manager.channel_event_prefs.enable(100, "goal")
+    # 3 milestones in the same batch must each be its own message,
+    # not coalesced like the unlock-batch path.
+    for _ in range(3):
+        await manager._queue_event(
+            100, MilestoneEvent("Meow", "Game", "goal")
+        )
+    await asyncio.sleep(2.2)
+    assert post_message.await_count == 3
     await manager.close()

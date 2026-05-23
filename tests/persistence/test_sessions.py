@@ -1,6 +1,5 @@
-from cryptography.fernet import Fernet
-
 import pytest
+from cryptography.fernet import Fernet
 
 from archibot.persistence.crypto import CryptoUnavailableError, PasswordCrypto
 from archibot.persistence.sessions import Sessions

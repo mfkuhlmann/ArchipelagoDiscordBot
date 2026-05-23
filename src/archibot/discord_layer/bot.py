@@ -8,11 +8,14 @@ from discord.ext import commands
 
 from archibot.config import Config
 from archibot.discord_layer import embeds
+from archibot.discord_layer.cogs.events import EventsCog
 from archibot.discord_layer.cogs.linking import LinkingCog
 from archibot.discord_layer.cogs.moderation import ModerationCog
 from archibot.discord_layer.cogs.tracking import TrackingCog
+from archibot.persistence.channel_event_prefs import ChannelEventPrefs
 from archibot.persistence.crypto import PasswordCrypto
 from archibot.persistence.db import Database
+from archibot.persistence.hints import Hints
 from archibot.persistence.muted_slots import MutedSlots
 from archibot.persistence.raspberry_counts import RaspberryCounts
 from archibot.persistence.sessions import SessionRecord, Sessions
@@ -39,6 +42,8 @@ class ArchibotBot(commands.Bot):
         sessions = Sessions(self.db, self.password_crypto)
         muted_slots = MutedSlots(self.db)
         raspberry_counts = RaspberryCounts(self.db)
+        channel_event_prefs = ChannelEventPrefs(self.db)
+        hints = Hints(self.db)
         self.session_manager = SessionManager(
             slot_links=slot_links,
             sessions=sessions,
@@ -47,10 +52,13 @@ class ArchibotBot(commands.Bot):
             password_crypto=self.password_crypto,
             post_message=self._post_message,
             post_failure=self._post_failure,
+            channel_event_prefs=channel_event_prefs,
+            hints=hints,
         )
         await self.add_cog(TrackingCog(self))
         await self.add_cog(LinkingCog(self))
         await self.add_cog(ModerationCog(self))
+        await self.add_cog(EventsCog(self))
         synced = await self.tree.sync()
         log.info("Synced %s application commands", len(synced))
         await self.session_manager.restore_sessions()

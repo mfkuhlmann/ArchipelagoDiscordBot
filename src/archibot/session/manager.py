@@ -2,25 +2,43 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 
-from archibot.events import UnlockEvent
+from archibot.events import (
+    APDomainEvent,
+    EventKind,
+    HintEvent,
+    MilestoneEvent,
+    UnlockEvent,
+)
+from archibot.persistence.channel_event_prefs import ChannelEventPrefs
 from archibot.persistence.crypto import PasswordCrypto
+from archibot.persistence.hints import Hints
 from archibot.persistence.muted_slots import MutedSlots
 from archibot.persistence.raspberry_counts import RaspberryCount, RaspberryCounts
 from archibot.persistence.sessions import SessionRecord, Sessions
 from archibot.persistence.slot_links import SlotLinks
 from archibot.session.formatter import (
+    format_hint,
+    format_milestone,
     format_unlock,
     format_unlocks_batch,
+    hint_embed,
     mention_for_user,
+    milestone_embed,
     unlock_embed,
 )
 from archibot.session.tracker_session import TrackerSession
 
 MessagePoster = Callable[..., Awaitable[None]]
 FailurePoster = Callable[[int, SessionRecord, Exception, int], Awaitable[None]]
+
+_HINT_PURGE_INTERVAL_SECONDS = 3600  # at most once per hour per channel
+_HINT_RETENTION_DAYS = 14
+_BATCH_WINDOW_SECONDS = 2
+_BATCH_EMBED_THRESHOLD = 3
 
 
 class SessionManager:
@@ -35,6 +53,8 @@ class SessionManager:
         password_crypto: PasswordCrypto,
         post_message: MessagePoster,
         post_failure: FailurePoster,
+        channel_event_prefs: ChannelEventPrefs,
+        hints: Hints,
         session_factory: Callable[..., TrackerSession] = TrackerSession,
     ) -> None:
         self.slot_links = slot_links
@@ -44,11 +64,14 @@ class SessionManager:
         self.password_crypto = password_crypto
         self.post_message = post_message
         self.post_failure = post_failure
+        self.channel_event_prefs = channel_event_prefs
+        self.hints = hints
         self.session_factory = session_factory
         self._sessions: dict[int, TrackerSession] = {}
-        self._queues: dict[int, asyncio.Queue[UnlockEvent]] = {}
+        self._queues: dict[int, asyncio.Queue[APDomainEvent]] = {}
         self._consumers: dict[int, asyncio.Task[None]] = {}
         self._session_records: dict[int, SessionRecord] = {}
+        self._last_hint_purge_at: dict[int, float] = {}
 
     async def restore_sessions(self) -> None:
         for record, password in await self.sessions.list_all():
@@ -78,6 +101,12 @@ class SessionManager:
         session = self._sessions.get(channel_id)
         return [] if session is None else session.players
 
+    def room_key_for_channel(self, channel_id: int) -> str | None:
+        record = self._session_records.get(channel_id)
+        if record is None:
+            return None
+        return self._room_key(record)
+
     async def raspberry_summary(self, channel_id: int) -> tuple[int, list[RaspberryCount]]:
         record = self._session_records.get(channel_id)
         if record is None:
@@ -102,11 +131,11 @@ class SessionManager:
         if room_url:
             from archibot.session.tracker_session import resolve_room_url
             try:
-                scheme, resolved_host, resolved_port = await resolve_room_url(room_url)
+                _scheme, resolved_host, resolved_port = await resolve_room_url(room_url)
                 host = resolved_host
                 port = resolved_port
             except Exception as exc:
-                raise ValueError(f"Could not resolve room URL: {exc}")
+                raise ValueError(f"Could not resolve room URL: {exc}") from exc
         elif not host or port is None:
             raise ValueError("Must provide either 'url' or both 'host' and 'port'")
 
@@ -135,6 +164,7 @@ class SessionManager:
                 pass
         self._queues.pop(channel_id, None)
         self._session_records.pop(channel_id, None)
+        self._last_hint_purge_at.pop(channel_id, None)
         await self.sessions.delete(channel_id)
 
     async def reconnect(self, channel_id: int) -> None:
@@ -159,7 +189,7 @@ class SessionManager:
         session = self.session_factory(
             record=record,
             password=password,
-            on_unlock=lambda event: self._queue_unlock(record.channel_id, event),
+            on_event=lambda event: self._queue_event(record.channel_id, event),
             on_failure=lambda exc, attempts: self.post_failure(
                 record.channel_id, record, exc, attempts
             ),
@@ -198,60 +228,220 @@ class SessionManager:
     def _room_key(self, record: SessionRecord) -> str:
         return self.raspberry_counts.room_key(record.host, record.port, record.room_seed_name)
 
-    async def _queue_unlock(self, channel_id: int, event: UnlockEvent) -> None:
+    async def _queue_event(self, channel_id: int, event: APDomainEvent) -> None:
         await self._queues[channel_id].put(event)
+
+    @staticmethod
+    def _event_kind(event: APDomainEvent) -> EventKind:
+        if isinstance(event, UnlockEvent):
+            return "item"
+        if isinstance(event, HintEvent):
+            return "hint"
+        return event.milestone
+
+    @staticmethod
+    def _affected_slot(event: APDomainEvent) -> str:
+        if isinstance(event, MilestoneEvent):
+            return event.slot_name
+        return event.receiver_slot
+
+    @staticmethod
+    def _sort_hints_first(batch: list[APDomainEvent]) -> list[APDomainEvent]:
+        # Stable sort: hints first, then everything else in original order.
+        return sorted(batch, key=lambda e: 0 if isinstance(e, HintEvent) else 1)
 
     async def _consume_channel(
         self,
         channel_id: int,
         guild_id: int,
-        queue: asyncio.Queue[UnlockEvent],
+        queue: asyncio.Queue[APDomainEvent],
     ) -> None:
         while True:
-            event = await queue.get()
-            batch = [event]
+            first = await queue.get()
+            batch: list[APDomainEvent] = [first]
             while True:
                 try:
-                    next_event = await asyncio.wait_for(queue.get(), timeout=2)
+                    next_event = await asyncio.wait_for(
+                        queue.get(), timeout=_BATCH_WINDOW_SECONDS
+                    )
                 except TimeoutError:
                     break
                 batch.append(next_event)
 
-            rendered: list[tuple[UnlockEvent, list[int]]] = []
-            for queued_event in batch:
-                if queued_event.item_name.casefold() == "raspberry":
-                    await self.raspberry_counts.increment(
-                        self._room_key(self._session_records[channel_id]),
-                        queued_event.sender_slot,
-                    )
-                if await self.muted_slots.is_muted(channel_id, queued_event.receiver_slot):
-                    continue
-                rendered.append(
-                    (
-                        queued_event,
-                        await self.slot_links.get(guild_id, queued_event.receiver_slot),
-                    )
+            await self._process_batch(channel_id, guild_id, batch)
+            await self._maybe_purge_hints(channel_id)
+
+    async def _process_batch(
+        self,
+        channel_id: int,
+        guild_id: int,
+        batch: list[APDomainEvent],
+    ) -> None:
+        record = self._session_records.get(channel_id)
+        if record is None:
+            return
+
+        ordered = self._sort_hints_first(batch)
+        rendered_unlocks: list[tuple[UnlockEvent, list[int]]] = []
+        rendered_others: list[tuple[APDomainEvent, list[int]]] = []
+
+        for event in ordered:
+            rendering = await self._process_event(
+                channel_id=channel_id,
+                guild_id=guild_id,
+                record=record,
+                event=event,
+            )
+            if rendering is None:
+                continue
+            user_ids = rendering
+            if isinstance(event, UnlockEvent):
+                rendered_unlocks.append((event, user_ids))
+            else:
+                rendered_others.append((event, user_ids))
+
+        await self._post_rendered(
+            channel_id=channel_id,
+            record=record,
+            unlocks=rendered_unlocks,
+            others=rendered_others,
+        )
+
+    async def _process_event(
+        self,
+        *,
+        channel_id: int,
+        guild_id: int,
+        record: SessionRecord,
+        event: APDomainEvent,
+    ) -> list[int] | None:
+        """Run side effects for ``event`` and return the link mentions to
+        render with, or ``None`` if the event should be silenced."""
+        kind = self._event_kind(event)
+        affected_slot = self._affected_slot(event)
+        room_key = self._room_key(record)
+
+        # Hint persistence happens regardless of opt-in/mute so /hints is
+        # always meaningful for the channel.
+        if isinstance(event, HintEvent):
+            if event.found:
+                await self.hints.mark_resolved(
+                    channel_id,
+                    room_key,
+                    event.receiver_slot,
+                    event.sender_slot,
+                    event.item_name,
+                    event.location_name,
                 )
+            else:
+                await self.hints.add(channel_id, room_key, event)
 
-            if not rendered:
-                continue
+        if isinstance(event, UnlockEvent):
+            if event.item_name.casefold() == "raspberry":
+                await self.raspberry_counts.increment(room_key, event.sender_slot)
+            # Opportunistically resolve any matching open hint.
+            await self.hints.mark_resolved(
+                channel_id,
+                room_key,
+                event.receiver_slot,
+                event.sender_slot,
+                event.item_name,
+                event.location_name,
+            )
 
-            if len(rendered) >= 3 and self._session_records[channel_id].message_style == "embed":
-                content, embed = format_unlocks_batch(rendered)
-                await self.post_message(channel_id=channel_id, content=content, embed=embed)
-                continue
+        # Opt-in gate for non-item events.
+        if kind != "item":
+            if not await self.channel_event_prefs.is_enabled(channel_id, kind):
+                return None
 
-            for queued_event, user_ids in rendered:
-                if self._session_records[channel_id].message_style == "plain":
-                    await self.post_message(
-                        channel_id=channel_id,
-                        content=format_unlock(queued_event, user_ids),
-                    )
-                    continue
-                mentions = [mention_for_user(uid) for uid in user_ids]
-                content = " ".join(m for m in mentions if m) or None
+        # Mute gate applies to all event kinds for the affected slot.
+        if await self.muted_slots.is_muted(channel_id, affected_slot):
+            return None
+
+        return await self.slot_links.get(guild_id, affected_slot)
+
+    async def _post_rendered(
+        self,
+        *,
+        channel_id: int,
+        record: SessionRecord,
+        unlocks: list[tuple[UnlockEvent, list[int]]],
+        others: list[tuple[APDomainEvent, list[int]]],
+    ) -> None:
+        if unlocks:
+            await self._post_unlocks(channel_id, record, unlocks)
+        for event, user_ids in others:
+            await self._post_other(channel_id, record, event, user_ids)
+
+    async def _post_unlocks(
+        self,
+        channel_id: int,
+        record: SessionRecord,
+        rendered: list[tuple[UnlockEvent, list[int]]],
+    ) -> None:
+        if (
+            len(rendered) >= _BATCH_EMBED_THRESHOLD
+            and record.message_style == "embed"
+        ):
+            content, embed = format_unlocks_batch(rendered)
+            await self.post_message(channel_id=channel_id, content=content, embed=embed)
+            return
+        for event, user_ids in rendered:
+            if record.message_style == "plain":
                 await self.post_message(
                     channel_id=channel_id,
-                    content=content,
-                    embed=unlock_embed(queued_event, user_ids),
+                    content=format_unlock(event, user_ids),
                 )
+                continue
+            mentions = [mention_for_user(uid) for uid in user_ids]
+            content = " ".join(m for m in mentions if m) or None
+            await self.post_message(
+                channel_id=channel_id,
+                content=content,
+                embed=unlock_embed(event, user_ids),
+            )
+
+    async def _post_other(
+        self,
+        channel_id: int,
+        record: SessionRecord,
+        event: APDomainEvent,
+        user_ids: list[int],
+    ) -> None:
+        if isinstance(event, MilestoneEvent):
+            if record.message_style == "plain":
+                await self.post_message(
+                    channel_id=channel_id,
+                    content=format_milestone(event, user_ids),
+                )
+                return
+            mentions = [mention_for_user(uid) for uid in user_ids]
+            content = " ".join(m for m in mentions if m) or None
+            await self.post_message(
+                channel_id=channel_id,
+                content=content,
+                embed=milestone_embed(event, user_ids),
+            )
+            return
+        if isinstance(event, HintEvent):
+            if record.message_style == "plain":
+                await self.post_message(
+                    channel_id=channel_id,
+                    content=format_hint(event, user_ids),
+                )
+                return
+            mentions = [mention_for_user(uid) for uid in user_ids]
+            content = " ".join(m for m in mentions if m) or None
+            await self.post_message(
+                channel_id=channel_id,
+                content=content,
+                embed=hint_embed(event, user_ids),
+            )
+
+    async def _maybe_purge_hints(self, channel_id: int) -> None:
+        now = time.monotonic()
+        last = self._last_hint_purge_at.get(channel_id, 0.0)
+        if now - last < _HINT_PURGE_INTERVAL_SECONDS:
+            return
+        self._last_hint_purge_at[channel_id] = now
+        await self.hints.purge_resolved(_HINT_RETENTION_DAYS)

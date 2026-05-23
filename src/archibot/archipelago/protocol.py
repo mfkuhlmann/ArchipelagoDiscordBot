@@ -97,3 +97,80 @@ def emoji_for_flags(flags: int) -> str:
     if flags & USEFUL:
         return "🔵"
     return "⚪"
+
+
+PRINT_JSON_MILESTONE_TYPES = {"Goal", "Release", "Collect"}
+
+
+def parse_print_json_text(
+    parts: list[dict[str, Any]],
+    slot_info: dict[int, dict[str, Any]],
+    data_package: dict[str, Any],
+) -> str:
+    """Flatten an AP ``PrintJSON`` ``data`` array into a readable string.
+
+    Each part has a ``type`` (``text``, ``player_id``, ``item_id``,
+    ``location_id``) and a ``text`` field holding either literal text or a
+    numeric ID to resolve.  Unknown IDs render as placeholders so missing
+    data_package entries do not lose information.
+    """
+    out: list[str] = []
+    for part in parts:
+        kind = part.get("type", "text")
+        raw = part.get("text", "")
+        if kind == "player_id":
+            try:
+                slot_id = int(raw)
+            except (TypeError, ValueError):
+                out.append(str(raw))
+                continue
+            out.append(slot_name(slot_info, slot_id))
+        elif kind == "item_id":
+            try:
+                item_id = int(raw)
+            except (TypeError, ValueError):
+                out.append(str(raw))
+                continue
+            player_part = part.get("player")
+            game = "Unknown Game"
+            if player_part is not None:
+                try:
+                    game = slot_game(slot_info, int(player_part))
+                except (TypeError, ValueError):
+                    pass
+            out.append(lookup_item_name(data_package, game, item_id))
+        elif kind == "location_id":
+            try:
+                location_id = int(raw)
+            except (TypeError, ValueError):
+                out.append(str(raw))
+                continue
+            player_part = part.get("player")
+            game = "Unknown Game"
+            if player_part is not None:
+                try:
+                    game = slot_game(slot_info, int(player_part))
+                except (TypeError, ValueError):
+                    pass
+            out.append(lookup_location_name(data_package, game, location_id))
+        else:
+            out.append(str(raw))
+    return "".join(out)
+
+
+def hint_is_found(command: dict[str, Any]) -> bool:
+    """Interpret an AP ``Hint`` PrintJSON as either pending or fulfilled.
+
+    Supports both the legacy top-level ``found: bool`` field and newer
+    Archipelago builds that expose a ``HintStatus`` enum (``status`` field,
+    where ``HINT_FOUND`` == ``"found"`` or numeric ``30``).
+    """
+    if "found" in command:
+        return bool(command.get("found"))
+    status = command.get("status")
+    if isinstance(status, str):
+        return status.lower() in {"found", "hint_found"}
+    if isinstance(status, int):
+        # AP's NetUtils.HintStatus.HINT_FOUND == 30 as of 0.6.x.
+        return status == 30
+    return False

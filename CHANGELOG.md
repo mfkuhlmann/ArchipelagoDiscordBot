@@ -4,6 +4,37 @@ All notable changes to the Archipelago Discord Bot since version `v1.0.4`.
 
 ## [Unreleased]
 
+### New Event Categories (opt-in)
+- **Milestones & Hints**: The bot now parses `Goal`, `Release`, `Collect`,
+  and `Hint` `PrintJSON` frames in addition to `ItemSend`. New events are
+  **off by default** in every channel; moderators enable per category with
+  `/events enable kind:<goal|release|collect|hint>` and disable with
+  `/events disable`. `/events list` shows the current channel's flags.
+- **Slot mute scope widened**: existing per-slot mute (`/mute`) now silences
+  all event kinds involving that slot — items, hints, and milestones —
+  rather than only item unlocks.
+- **Hint tasklist**: hints are persisted per `(channel, room)` regardless of
+  whether hint posting is enabled, and auto-resolved when the matching item
+  send arrives. Two new commands:
+  - `/hints` lists open hints in the current room (grouped by receiver).
+  - `/myhints` shows only hints for slots the caller has linked, ephemeral.
+- Resolved hints are purged from storage after 14 days (background sweep).
+
+### Migration Framework
+- **Versioned migrations**: `Database.migrate()` now runs a numbered list of
+  migrations (`src/archibot/persistence/migrations.py`) wrapped in
+  per-migration transactions and recorded in a new `schema_migrations`
+  history table. The single-row `schema_version` table is retired; existing
+  prod DBs are upgraded transparently because every migration is idempotent
+  and probes for its target state before mutating.
+- Two new migrations land with this release: `channel_event_prefs` (v7) and
+  `hints` (v8) backing the features above.
+
+### Build / Packaging
+- **Slimmer prod image**: `pytest` and `pytest-asyncio` moved out of
+  `[project.dependencies]` into the `dev` dependency group. The Docker
+  image (built via `uv sync --frozen --no-dev`) no longer ships them.
+
 ### Features & Discord Commands
 - **Multiple Users per Slot (Slot-linking Refactor)**:
   - Upgraded the database schema by refactoring the `slot_links` table primary key from `(guild_id, slot_name)` to `(guild_id, slot_name, discord_user_id)`. This enables multiple Discord users to link to the same in-game slot.

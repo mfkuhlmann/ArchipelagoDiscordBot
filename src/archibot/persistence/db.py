@@ -1,53 +1,19 @@
-"""SQLite wrapper with schema creation."""
+"""SQLite wrapper with versioned migrations."""
 from __future__ import annotations
+
+from datetime import UTC, datetime
 
 import aiosqlite
 
-SCHEMA = [
-    """
-    CREATE TABLE IF NOT EXISTS slot_links (
-        guild_id        INTEGER NOT NULL,
-        slot_name       TEXT    NOT NULL,
-        discord_user_id INTEGER NOT NULL,
-        created_at      TEXT    NOT NULL,
-        PRIMARY KEY (guild_id, slot_name, discord_user_id)
-    )
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS sessions (
-        channel_id      INTEGER PRIMARY KEY,
-        guild_id        INTEGER NOT NULL,
-        host            TEXT    NOT NULL,
-        port            INTEGER NOT NULL,
-        slot_name       TEXT    NOT NULL,
-        message_style   TEXT    NOT NULL DEFAULT 'embed',
-        room_seed_name  TEXT,
-        room_url        TEXT,
-        password_enc    BLOB,
-        created_at      TEXT    NOT NULL
-    )
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS muted_slots (
-        channel_id      INTEGER NOT NULL,
-        slot_name       TEXT    NOT NULL,
-        PRIMARY KEY (channel_id, slot_name)
-    )
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS raspberry_counts (
-        room_key        TEXT    NOT NULL,
-        sender_slot     TEXT    NOT NULL,
-        count           INTEGER NOT NULL,
-        PRIMARY KEY (room_key, sender_slot)
-    )
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS schema_version (
-        version INTEGER PRIMARY KEY
-    )
-    """,
-]
+from archibot.persistence.migrations import MIGRATIONS
+
+_SCHEMA_MIGRATIONS_DDL = """
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version    INTEGER PRIMARY KEY,
+    name       TEXT    NOT NULL,
+    applied_at TEXT    NOT NULL
+)
+"""
 
 
 class Database:
@@ -85,99 +51,40 @@ class Database:
             return list(await cursor.fetchall())
 
     async def migrate(self) -> None:
-        for statement in SCHEMA:
-            await self.conn.execute(statement)
-        await self._ensure_sessions_message_style_column()
-        await self._ensure_sessions_room_seed_name_column()
-        await self._ensure_sessions_room_url_column()
-        await self._ensure_raspberry_counts_room_key()
-        await self._ensure_slot_links_pk()
-        row = await self.fetchone("SELECT version FROM schema_version")
-        if row is None:
-            await self.conn.execute("INSERT INTO schema_version (version) VALUES (1)")
-        await self.conn.commit()
+        """Apply pending schema migrations.
 
-    async def _ensure_sessions_message_style_column(self) -> None:
-        info = await self.fetchall("PRAGMA table_info(sessions)")
-        columns = {row["name"] for row in info}
-        if "message_style" in columns:
-            return
-        await self.conn.execute(
-            "ALTER TABLE sessions ADD COLUMN message_style TEXT NOT NULL DEFAULT 'embed'"
-        )
+        - Creates ``schema_migrations`` if absent.
+        - Each migration is idempotent: it probes for its target state before
+          mutating, so first-run against a pre-existing prod DB is safe
+          without any separate backfill step.
+        - Each pending migration runs inside its own transaction; failure
+          rolls back that migration and aborts the chain.
+        - Versions already present in ``schema_migrations`` are skipped, so
+          subsequent boots are O(1).
+        """
+        conn = self.conn
+        await conn.execute(_SCHEMA_MIGRATIONS_DDL)
+        await conn.commit()
 
-    async def _ensure_sessions_room_seed_name_column(self) -> None:
-        info = await self.fetchall("PRAGMA table_info(sessions)")
-        columns = {row["name"] for row in info}
-        if "room_seed_name" in columns:
-            return
-        await self.conn.execute("ALTER TABLE sessions ADD COLUMN room_seed_name TEXT")
+        applied = await self._load_applied_versions()
 
-    async def _ensure_sessions_room_url_column(self) -> None:
-        info = await self.fetchall("PRAGMA table_info(sessions)")
-        columns = {row["name"] for row in info}
-        if "room_url" in columns:
-            return
-        await self.conn.execute("ALTER TABLE sessions ADD COLUMN room_url TEXT")
+        for migration in MIGRATIONS:
+            if migration.version in applied:
+                continue
+            await conn.execute("BEGIN IMMEDIATE")
+            try:
+                await migration.up(conn)
+                await conn.execute(
+                    "INSERT INTO schema_migrations (version, name, applied_at) "
+                    "VALUES (?, ?, ?)",
+                    (migration.version, migration.name, datetime.now(UTC).isoformat()),
+                )
+                await conn.commit()
+            except Exception:
+                await conn.rollback()
+                raise
 
-    async def _ensure_raspberry_counts_room_key(self) -> None:
-        info = await self.fetchall("PRAGMA table_info(raspberry_counts)")
-        columns = {row["name"] for row in info}
-        if "room_key" in columns:
-            return
-
-        await self.conn.execute(
-            """
-            CREATE TABLE raspberry_counts_new (
-                room_key        TEXT    NOT NULL,
-                sender_slot     TEXT    NOT NULL,
-                count           INTEGER NOT NULL,
-                PRIMARY KEY (room_key, sender_slot)
-            )
-            """
-        )
-        await self.conn.execute(
-            """
-            INSERT INTO raspberry_counts_new (room_key, sender_slot, count)
-            SELECT
-                COALESCE('ap://' || sessions.host || ':' || sessions.port, 'channel:' || raspberry_counts.channel_id),
-                raspberry_counts.sender_slot,
-                SUM(raspberry_counts.count)
-            FROM raspberry_counts
-            LEFT JOIN sessions ON sessions.channel_id = raspberry_counts.channel_id
-            GROUP BY
-                COALESCE(
-                    'ap://' || sessions.host || ':' || sessions.port,
-                    'channel:' || raspberry_counts.channel_id
-                ),
-                raspberry_counts.sender_slot
-            """
-        )
-        await self.conn.execute("DROP TABLE raspberry_counts")
-        await self.conn.execute("ALTER TABLE raspberry_counts_new RENAME TO raspberry_counts")
-
-    async def _ensure_slot_links_pk(self) -> None:
-        info = await self.fetchall("PRAGMA table_info(slot_links)")
-        discord_user_id_row = next((row for row in info if row["name"] == "discord_user_id"), None)
-        if discord_user_id_row is not None and discord_user_id_row["pk"] > 0:
-            return
-
-        await self.conn.execute(
-            """
-            CREATE TABLE slot_links_new (
-                guild_id        INTEGER NOT NULL,
-                slot_name       TEXT    NOT NULL,
-                discord_user_id INTEGER NOT NULL,
-                created_at      TEXT    NOT NULL,
-                PRIMARY KEY (guild_id, slot_name, discord_user_id)
-            )
-            """
-        )
-        await self.conn.execute(
-            """
-            INSERT INTO slot_links_new (guild_id, slot_name, discord_user_id, created_at)
-            SELECT guild_id, slot_name, discord_user_id, created_at FROM slot_links
-            """
-        )
-        await self.conn.execute("DROP TABLE slot_links")
-        await self.conn.execute("ALTER TABLE slot_links_new RENAME TO slot_links")
+    async def _load_applied_versions(self) -> set[int]:
+        cursor = await self.conn.execute("SELECT version FROM schema_migrations")
+        rows = await cursor.fetchall()
+        return {int(row[0]) for row in rows}

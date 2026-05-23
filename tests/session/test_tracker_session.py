@@ -11,13 +11,13 @@ from archibot.session.tracker_session import TrackerSession
 
 
 class SuccessfulClient:
-    def __init__(self, *_args, on_unlock=None, **_kwargs):
-        self.on_unlock = on_unlock
+    def __init__(self, *_args, on_event=None, **_kwargs):
+        self.on_event = on_event
         self.players = ["Meow", "Bork"]
 
     async def run(self, _password=""):
-        if self.on_unlock is not None:
-            await self.on_unlock(
+        if self.on_event is not None:
+            await self.on_event(
                 UnlockEvent("Bork", "Meow", "Master Sword", "Eastern Palace", "A Link to the Past", 1)
             )
         return
@@ -57,30 +57,30 @@ def record() -> SessionRecord:
 
 @pytest.mark.asyncio
 async def test_tracker_session_reports_unlock_and_disconnects():
-    on_unlock = AsyncMock()
+    on_event = AsyncMock()
     on_failure = AsyncMock()
     session = TrackerSession(
         record=record(),
         password="",
-        on_unlock=on_unlock,
+        on_event=on_event,
         on_failure=on_failure,
         client_factory=SuccessfulClient,
     )
     task = session.start()
     await asyncio.sleep(0.05)
     await session.stop()
-    assert on_unlock.await_count == 1
+    assert on_event.await_count == 1
     assert task.done()
 
 
 @pytest.mark.asyncio
 async def test_tracker_session_stops_on_non_retryable_failure():
-    on_unlock = AsyncMock()
+    on_event = AsyncMock()
     on_failure = AsyncMock()
     session = TrackerSession(
         record=record(),
         password="",
-        on_unlock=on_unlock,
+        on_event=on_event,
         on_failure=on_failure,
         client_factory=RefusedClient,
     )
@@ -97,12 +97,12 @@ async def test_tracker_session_keeps_retrying_transient_failures(monkeypatch):
         [0.01],
     )
     TransientFailureClient.attempts = 0
-    on_unlock = AsyncMock()
+    on_event = AsyncMock()
     on_failure = AsyncMock()
     session = TrackerSession(
         record=record(),
         password="",
-        on_unlock=on_unlock,
+        on_event=on_event,
         on_failure=on_failure,
         client_factory=TransientFailureClient,
     )

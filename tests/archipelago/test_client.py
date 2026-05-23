@@ -1,11 +1,21 @@
-from unittest.mock import AsyncMock
 
 import pytest
 import websockets
 
 from archibot.archipelago.client import ArchipelagoClient
 from archibot.archipelago.protocol import ArchipelagoConnectionRefused
-from tests.fixtures.ap_frames import connected, connection_refused, data_package, item_send, room_info
+from archibot.events import HintEvent, MilestoneEvent, UnlockEvent
+from tests.fixtures.ap_frames import (
+    collect,
+    connected,
+    connection_refused,
+    data_package,
+    goal,
+    hint,
+    item_send,
+    release,
+    room_info,
+)
 
 
 def test_feed_drops_self_sends_and_server_sends():
@@ -40,7 +50,7 @@ def test_feed_raises_connection_refused():
 async def test_run_processes_frames():
     received = []
 
-    async def on_unlock(event):
+    async def on_event(event):
         received.append(event)
 
     async def handler(websocket):
@@ -57,7 +67,7 @@ async def test_run_processes_frames():
     server = await websockets.serve(handler, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
     try:
-        client = ArchipelagoClient("127.0.0.1", port, "Meow", on_unlock=on_unlock)
+        client = ArchipelagoClient("127.0.0.1", port, "Meow", on_event=on_event)
         await client.run()
     finally:
         server.close()
@@ -93,3 +103,56 @@ async def test_run_reports_room_seed():
         await server.wait_closed()
 
     assert seeds == ["Seeded Room"]
+
+
+def _ready_client() -> ArchipelagoClient:
+    client = ArchipelagoClient("localhost", 38281, "Meow")
+    client.feed(connected())
+    client.feed(data_package())
+    return client
+
+
+def test_feed_emits_hint_event_pending():
+    client = _ready_client()
+    events = client.feed(hint(receiving=2, player=1, found=False))
+    assert len(events) == 1
+    event = events[0]
+    assert isinstance(event, HintEvent)
+    assert event.receiver_slot == "Bork"
+    assert event.sender_slot == "Meow"
+    assert event.found is False
+
+
+def test_feed_emits_hint_event_found():
+    client = _ready_client()
+    events = client.feed(hint(receiving=2, player=1, found=True))
+    assert len(events) == 1
+    event = events[0]
+    assert isinstance(event, HintEvent)
+    assert event.found is True
+
+
+def test_feed_emits_goal_release_collect_milestones():
+    client = _ready_client()
+    for fixture, kind in [(goal, "goal"), (release, "release"), (collect, "collect")]:
+        events = client.feed(fixture(player=1))
+        assert len(events) == 1
+        event = events[0]
+        assert isinstance(event, MilestoneEvent)
+        assert event.milestone == kind
+        assert event.slot_name == "Meow"
+
+
+def test_feed_returns_empty_for_unknown_print_json_type():
+    client = _ready_client()
+    import json
+    raw = json.dumps([{"cmd": "PrintJSON", "type": "Chat", "text": "hi"}])
+    assert client.feed(raw) == []
+
+
+def test_feed_emits_unlock_event_subclass_check():
+    """Sanity: tagged-union dispatch still produces an UnlockEvent for ItemSend."""
+    client = _ready_client()
+    events = client.feed(item_send())
+    assert len(events) == 1
+    assert isinstance(events[0], UnlockEvent)
