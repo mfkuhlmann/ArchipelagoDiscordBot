@@ -2,7 +2,21 @@
 
 All notable changes to the Archipelago Discord Bot since version `v1.0.4`.
 
-## [Unreleased]
+## [v1.0.5] - 2026-12-16
+
+### Bug Fixes
+- **Bot went silent after a player completed their goal**: on goal, the AP
+  server's auto-release/collect sends dozens to hundreds of items at once. The
+  bot coalesced them into a single embed whose description exceeded Discord's
+  4096-character limit; Discord rejected it (HTTP 400) and the error silently
+  killed the channel's posting task. Nothing more was posted until the bot was
+  restarted, and `/reconnect` did not help.
+  - Large unlock batches are now split across as many embeds as needed, each
+    within Discord's limit (titled e.g. `60 unlocks (1/2)`). Each message pings
+    only the users whose items it lists.
+  - A failed post is now logged and skipped instead of stopping the channel.
+  - `/reconnect` now restarts a channel's posting task if it has stopped, and
+    shutdown and `/untrack` no longer raise on a failed task.
 
 ### New Event Categories (opt-in)
 - **Milestones & Hints**: The bot now parses `Goal`, `Release`, `Collect`,
@@ -71,4 +85,5 @@ All notable changes to the Archipelago Discord Bot since version `v1.0.4`.
 ### Testing
 - **New Autocomplete Tests**: Added `/tests/discord_layer/test_autocomplete.py` to cover autocomplete workflows.
 - **New Database Tests**: Added `/tests/persistence/test_db.py` to verify schema migrations.
+- **Goal Burst Regression Tests**: Added tests for splitting large unlock batches and for the channel posting task surviving failed posts, `/reconnect`, `/untrack` and shutdown.
 - **Updated Test Suites**: Adjusted existing unit tests for linking, database queries, formatting, and session connections to align with the new multi-user primary keys and list-based slots.
