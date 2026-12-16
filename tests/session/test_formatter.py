@@ -6,7 +6,7 @@ from archibot.session.formatter import (
     format_hint,
     format_milestone,
     format_unlock,
-    format_unlocks_batch,
+    format_unlocks_batches,
     hint_embed,
     milestone_embed,
     unlock_embed,
@@ -39,11 +39,50 @@ def test_unlock_embed_uses_color_and_location():
 
 
 def test_format_unlock_batch_hoists_mentions_into_content_and_embed():
-    content, embed = format_unlocks_batch([(make_event("Bork"), [123]), (make_event("Zed"), [456])])
+    [(content, embed)] = format_unlocks_batches(
+        [(make_event("Bork"), [123]), (make_event("Zed"), [456])]
+    )
     assert content == "<@123> <@456>"
     assert embed.title == "2 unlocks"
     assert "Bork" in embed.description
     assert "Zed" in embed.description
+
+
+def _discord_len(text: str) -> int:
+    # Discord counts UTF-16 code units; this is the strictest reading of its limit.
+    return len(text.encode("utf-16-le")) // 2
+
+
+def make_long_event(i: int) -> UnlockEvent:
+    return UnlockEvent(
+        receiver_slot="Bork",
+        sender_slot="Meow",
+        item_name="Progressive Sword",
+        location_name=f"{'Hyrule Castle ' * 7}{i}",
+        game="A Link to the Past",
+        flags=1,
+    )
+
+
+def test_format_unlocks_batches_splits_large_batch_under_discord_limit():
+    rows = [(make_long_event(i), []) for i in range(60)]
+    chunks = format_unlocks_batches(rows)
+    assert len(chunks) > 1
+    for index, (_, embed) in enumerate(chunks, start=1):
+        assert _discord_len(embed.description) <= 4096
+        assert embed.title == f"60 unlocks ({index}/{len(chunks)})"
+    lines = [line for _, embed in chunks for line in embed.description.split("\n")]
+    assert len(lines) == 60
+    assert all(lines[i].endswith(f" {i})") for i in range(60))
+
+
+def test_format_unlocks_batches_mentions_only_users_in_each_chunk():
+    rows = [(make_long_event(i), [111]) for i in range(30)]
+    rows += [(make_long_event(i), [222]) for i in range(30, 60)]
+    chunks = format_unlocks_batches(rows)
+    assert len(chunks) == 3
+    assert chunks[0][0] == "<@111>"
+    assert chunks[-1][0] == "<@222>"
 
 
 def test_color_for_flags_uses_circle_mapping():

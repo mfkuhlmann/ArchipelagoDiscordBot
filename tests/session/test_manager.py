@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 from unittest.mock import AsyncMock
 
 import pytest
@@ -11,6 +12,7 @@ from archibot.persistence.muted_slots import MutedSlots
 from archibot.persistence.raspberry_counts import RaspberryCounts
 from archibot.persistence.sessions import Sessions
 from archibot.persistence.slot_links import SlotLinks
+from archibot.session import manager as manager_module
 from archibot.session.manager import SessionManager
 
 
@@ -473,4 +475,89 @@ async def test_batching_only_applies_to_unlocks(db):
         )
     await asyncio.sleep(2.2)
     assert post_message.await_count == 3
+    await manager.close()
+
+
+# --- Regression: a goal's auto-release burst silenced the channel -----------
+
+@pytest.fixture
+def fast_batch(monkeypatch):
+    monkeypatch.setattr(manager_module, "_BATCH_WINDOW_SECONDS", 0.05)
+
+
+def _sword(i: int) -> UnlockEvent:
+    return UnlockEvent(
+        "Bork", "Meow", "Progressive Sword",
+        f"Hyrule Castle - Zelda's Chest {i}", "A Link to the Past", 1,
+    )
+
+
+async def _kill_consumer(manager, channel_id: int) -> asyncio.Task:
+    """Swap the live consumer for one that already died with an exception."""
+    live = manager._consumers[channel_id]
+    live.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await live
+
+    async def crash() -> None:
+        raise RuntimeError("400 Bad Request")
+
+    dead = asyncio.create_task(crash())
+    await asyncio.sleep(0)
+    manager._consumers[channel_id] = dead
+    return dead
+
+
+@pytest.mark.asyncio
+async def test_release_burst_is_split_into_embeds_within_discord_limit(db, fast_batch):
+    manager, post_message = await _make_manager(db)
+    for i in range(60):
+        await manager._queue_event(100, _sword(i))
+    await asyncio.sleep(0.3)
+    embeds = [call.kwargs["embed"] for call in post_message.await_args_list]
+    assert len(embeds) > 1
+    assert all(len(embed.description) <= 4096 for embed in embeds)
+    assert sum(embed.description.count("Progressive Sword") for embed in embeds) == 60
+    await manager.close()
+
+
+@pytest.mark.asyncio
+async def test_consumer_keeps_running_after_post_failure(db, fast_batch):
+    post_message = AsyncMock(side_effect=[RuntimeError("400 Bad Request"), None])
+    manager, _ = await _make_manager(db, post_message)
+    await manager._queue_event(100, UnlockEvent("Bork", "Meow", "Hookshot", "Well", "Game", 1))
+    await asyncio.sleep(0.2)
+    await manager._queue_event(100, UnlockEvent("Bork", "Meow", "Lamp", "House", "Game", 1))
+    await asyncio.sleep(0.2)
+    assert post_message.await_count == 2
+    assert post_message.await_args.kwargs["embed"].title == "🟣 Lamp"
+    await manager.close()
+
+
+@pytest.mark.asyncio
+async def test_reconnect_restarts_a_dead_consumer(db, fast_batch):
+    manager, post_message = await _make_manager(db)
+    dead = await _kill_consumer(manager, 100)
+    await manager.reconnect(100)
+    assert manager._consumers[100] is not dead
+    await manager._queue_event(100, UnlockEvent("Bork", "Meow", "Lamp", "House", "Game", 1))
+    await asyncio.sleep(0.2)
+    assert post_message.await_count == 1
+    await manager.close()
+
+
+@pytest.mark.asyncio
+async def test_close_tolerates_a_dead_consumer(db):
+    manager, _ = await _make_manager(db)
+    await _kill_consumer(manager, 100)
+    await manager.close()
+    assert manager._consumers == {}
+
+
+@pytest.mark.asyncio
+async def test_untrack_tolerates_a_dead_consumer(db):
+    manager, _ = await _make_manager(db)
+    await _kill_consumer(manager, 100)
+    await manager.untrack(100)
+    assert not manager.has_session(100)
     await manager.close()

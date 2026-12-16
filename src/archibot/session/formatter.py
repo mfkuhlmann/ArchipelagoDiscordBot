@@ -8,6 +8,8 @@ import discord
 from archibot.archipelago.protocol import emoji_for_flags
 from archibot.events import HintEvent, MilestoneEvent, MilestoneKind, UnlockEvent
 
+EMBED_DESCRIPTION_LIMIT = 4096  # Discord rejects longer descriptions with HTTP 400
+
 _MILESTONE_COLORS: dict[MilestoneKind, discord.Color] = {
     "goal": discord.Color.gold(),
     "release": discord.Color.green(),
@@ -104,22 +106,49 @@ def hint_embed(
     return embed
 
 
-def format_unlocks_batch(
+def _discord_len(text: str) -> int:
+    # Discord measures length in UTF-16 code units at most, so counting them keeps
+    # emoji-prefixed lines safely under the limit.
+    return len(text.encode("utf-16-le")) // 2
+
+
+def format_unlocks_batches(
     entries: Iterable[tuple[UnlockEvent, list[int]]],
-) -> tuple[str | None, discord.Embed]:
+) -> list[tuple[str | None, discord.Embed]]:
+    """Render coalesced unlocks as one or more embeds within Discord's limits.
+
+    A goal's auto-release/collect can deliver hundreds of items at once, far more
+    than fit in one embed description, so the rows are split across messages.
+    Each message mentions only the users whose items it lists.
+    """
     rows = list(entries)
-    mentions = sorted({
-        mention
-        for _, user_ids in rows
-        for uid in user_ids
-        if (mention := mention_for_user(uid))
-    })
-    lines = [format_unlock(event, []) for event, _ in rows]
-    max_flags = max((event.flags for event, _ in rows), default=0)
-    embed = discord.Embed(
-        title=f"{len(rows)} unlocks",
-        description="\n".join(lines),
-        color=color_for_flags(max_flags),
-    )
-    content = " ".join(mentions) if mentions else None
-    return content, embed
+    chunks: list[list[tuple[str, UnlockEvent, list[int]]]] = []
+    chunk_len = 0
+    for event, user_ids in rows:
+        line = format_unlock(event, [])
+        line_len = _discord_len(line)
+        if chunks and chunk_len + 1 + line_len <= EMBED_DESCRIPTION_LIMIT:
+            chunks[-1].append((line, event, user_ids))
+            chunk_len += 1 + line_len
+        else:
+            chunks.append([(line, event, user_ids)])
+            chunk_len = line_len
+
+    rendered: list[tuple[str | None, discord.Embed]] = []
+    for part, chunk in enumerate(chunks, start=1):
+        mentions = sorted({
+            mention
+            for _, _, user_ids in chunk
+            for uid in user_ids
+            if (mention := mention_for_user(uid))
+        })
+        title = f"{len(rows)} unlocks"
+        if len(chunks) > 1:
+            title += f" ({part}/{len(chunks)})"
+        embed = discord.Embed(
+            title=title,
+            description="\n".join(line for line, _, _ in chunk),
+            color=color_for_flags(max(event.flags for _, event, _ in chunk)),
+        )
+        rendered.append((" ".join(mentions) if mentions else None, embed))
+    return rendered

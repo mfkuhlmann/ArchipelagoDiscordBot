@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
@@ -24,13 +25,15 @@ from archibot.session.formatter import (
     format_hint,
     format_milestone,
     format_unlock,
-    format_unlocks_batch,
+    format_unlocks_batches,
     hint_embed,
     mention_for_user,
     milestone_embed,
     unlock_embed,
 )
 from archibot.session.tracker_session import TrackerSession
+
+log = logging.getLogger(__name__)
 
 MessagePoster = Callable[..., Awaitable[None]]
 FailurePoster = Callable[[int, SessionRecord, Exception, int], Awaitable[None]]
@@ -79,12 +82,7 @@ class SessionManager:
 
     async def close(self) -> None:
         for task in list(self._consumers.values()):
-            task.cancel()
-        for task in list(self._consumers.values()):
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
+            await self._stop_consumer(task)
         self._consumers.clear()
         for session in list(self._sessions.values()):
             await session.stop()
@@ -157,11 +155,7 @@ class SessionManager:
             await session.stop()
         consumer = self._consumers.pop(channel_id, None)
         if consumer is not None:
-            consumer.cancel()
-            try:
-                await consumer
-            except asyncio.CancelledError:
-                pass
+            await self._stop_consumer(consumer)
         self._queues.pop(channel_id, None)
         self._session_records.pop(channel_id, None)
         self._last_hint_purge_at.pop(channel_id, None)
@@ -182,7 +176,8 @@ class SessionManager:
     async def _start_session(self, record: SessionRecord, password: str) -> None:
         queue = self._queues.setdefault(record.channel_id, asyncio.Queue())
         self._session_records[record.channel_id] = record
-        if record.channel_id not in self._consumers:
+        consumer = self._consumers.get(record.channel_id)
+        if consumer is None or consumer.done():
             self._consumers[record.channel_id] = asyncio.create_task(
                 self._consume_channel(record.channel_id, record.guild_id, queue)
             )
@@ -206,6 +201,16 @@ class SessionManager:
         )
         self._sessions[record.channel_id] = session
         session.start()
+
+    @staticmethod
+    async def _stop_consumer(task: asyncio.Task[None]) -> None:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            log.exception("Channel consumer had already failed")
 
     async def _on_resolved(self, channel_id: int, host: str, port: int) -> None:
         record = self._session_records.get(channel_id)
@@ -268,8 +273,15 @@ class SessionManager:
                     break
                 batch.append(next_event)
 
-            await self._process_batch(channel_id, guild_id, batch)
-            await self._maybe_purge_hints(channel_id)
+            try:
+                await self._process_batch(channel_id, guild_id, batch)
+                await self._maybe_purge_hints(channel_id)
+            except Exception:
+                # A failed post (Discord 4xx/5xx, missing permissions, ...) must
+                # not end this loop: nothing else drains the channel's queue.
+                log.exception(
+                    "Dropped %d event(s) for channel %s", len(batch), channel_id
+                )
 
     async def _process_batch(
         self,
@@ -383,8 +395,8 @@ class SessionManager:
             len(rendered) >= _BATCH_EMBED_THRESHOLD
             and record.message_style == "embed"
         ):
-            content, embed = format_unlocks_batch(rendered)
-            await self.post_message(channel_id=channel_id, content=content, embed=embed)
+            for content, embed in format_unlocks_batches(rendered):
+                await self.post_message(channel_id=channel_id, content=content, embed=embed)
             return
         for event, user_ids in rendered:
             if record.message_style == "plain":
