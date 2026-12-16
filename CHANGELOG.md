@@ -2,7 +2,7 @@
 
 All notable changes to the Archipelago Discord Bot since version `v1.0.4`.
 
-## [v1.0.5] - 2026-12-16
+## [v1.0.6] - 2026-12-16
 
 ### Bug Fixes
 - **Bot went silent after a player completed their goal**: on goal, the AP
@@ -49,6 +49,11 @@ All notable changes to the Archipelago Discord Bot since version `v1.0.4`.
   `[project.dependencies]` into the `dev` dependency group. The Docker
   image (built via `uv sync --frozen --no-dev`) no longer ships them.
 
+### Testing
+- **Goal Burst Regression Tests**: Added tests for splitting large unlock batches and for the channel posting task surviving failed posts, `/reconnect`, `/untrack` and shutdown.
+
+## [v1.0.5] - 2026-05-19
+
 ### Features & Discord Commands
 - **Multiple Users per Slot (Slot-linking Refactor)**:
   - Upgraded the database schema by refactoring the `slot_links` table primary key from `(guild_id, slot_name)` to `(guild_id, slot_name, discord_user_id)`. This enables multiple Discord users to link to the same in-game slot.
@@ -85,5 +90,4 @@ All notable changes to the Archipelago Discord Bot since version `v1.0.4`.
 ### Testing
 - **New Autocomplete Tests**: Added `/tests/discord_layer/test_autocomplete.py` to cover autocomplete workflows.
 - **New Database Tests**: Added `/tests/persistence/test_db.py` to verify schema migrations.
-- **Goal Burst Regression Tests**: Added tests for splitting large unlock batches and for the channel posting task surviving failed posts, `/reconnect`, `/untrack` and shutdown.
 - **Updated Test Suites**: Adjusted existing unit tests for linking, database queries, formatting, and session connections to align with the new multi-user primary keys and list-based slots.
