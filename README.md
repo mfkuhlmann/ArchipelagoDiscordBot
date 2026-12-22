@@ -86,7 +86,7 @@ Set these values:
 | `DB_PATH` | No | `./data/bot.db` | SQLite database path |
 | `TRACK_ROLE_NAME` | No | `AP-Mod` | Discord role allowed to run moderator commands |
 | `LOG_LEVEL` | No | `INFO` | Python logging level |
-| `ARCHIBOT_IMAGE` | Docker only | `ghcr.io/mfkuh/archipelagodiscordbot:latest` | Image used by Docker Compose |
+| `ARCHIBOT_IMAGE` | Docker only | `ghcr.io/mfkuhlmann/archipelagodiscordbot:latest` | Image used by Docker Compose |
 
 Generate a Fernet key for `BOT_SECRET_KEY` with:
 
@@ -186,7 +186,7 @@ docker compose up -d --build
 
 This setup:
 
-- tags the image as `ghcr.io/mfkuh/archipelagodiscordbot:latest` by default
+- tags the image as `ghcr.io/mfkuhlmann/archipelagodiscordbot:latest` by default
 - builds the image from the local `Dockerfile` when you use `--build`
 - injects environment variables from `.env`
 - persists the SQLite database in `./data`
@@ -200,7 +200,7 @@ container image to GHCR whenever a GitHub Release is published.
 Default image:
 
 ```text
-ghcr.io/mfkuh/archipelagodiscordbot:latest
+ghcr.io/mfkuhlmann/archipelagodiscordbot:latest
 ```
 
 Published tags:
@@ -223,7 +223,7 @@ in your `.env` before running Compose.
 Example:
 
 ```bash
-ARCHIBOT_IMAGE=ghcr.io/mfkuh/archipelagodiscordbot:latest
+ARCHIBOT_IMAGE=ghcr.io/mfkuhlmann/archipelagodiscordbot:latest
 ```
 
 ### Docker Networking

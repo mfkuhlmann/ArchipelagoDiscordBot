@@ -1,6 +1,6 @@
 services:
   archibot:
-    image: ${ARCHIBOT_IMAGE:-ghcr.io/mfkuh/archipelagodiscordbot:latest}
+    image: ${ARCHIBOT_IMAGE:-ghcr.io/mfkuhlmann/archipelagodiscordbot:latest}
     build:
       context: .
       dockerfile: Dockerfile
