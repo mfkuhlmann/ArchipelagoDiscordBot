@@ -20,6 +20,8 @@ from archibot.persistence.sessions import SessionRecord
 
 BACKOFF_SCHEDULE = [1, 2, 4, 8, 16, 32, 60]
 NON_RETRYABLE_ERRORS = {"InvalidSlot", "InvalidGame", "InvalidPassword"}
+_REACHABLE_ATTEMPTS = 8
+_REACHABLE_RETRY_SECONDS = 2.0
 
 log = logging.getLogger(__name__)
 EventHandler = Callable[[APDomainEvent], Awaitable[None]]
@@ -56,6 +58,12 @@ def parse_room_url(url: str) -> tuple[str, str, str] | None:
         return None
 
 
+def _without_port(netloc: str) -> str:
+    """Drop the website's port; rooms listen on a port of their own."""
+    hostname = urlparse(f"//{netloc}").hostname or netloc
+    return f"[{hostname}]" if ":" in hostname else hostname
+
+
 async def resolve_room_url(room_url: str) -> tuple[str, str, int]:
     """Wakes up the room and resolves its current scheme, host, and port."""
     parsed_info = parse_room_url(room_url)
@@ -82,7 +90,7 @@ async def resolve_room_url(room_url: str) -> tuple[str, str, int]:
                         data = await resp.json()
                         port = data.get("last_port")
                         if port is not None and port > 0:
-                            return scheme, host, port
+                            return scheme, _without_port(host), port
                         elif port == -1:
                             # Port -1 means WebHost failed to spin up.
                             # Send wake-up again
@@ -97,6 +105,20 @@ async def resolve_room_url(room_url: str) -> tuple[str, str, int]:
             await asyncio.sleep(1)
 
         raise RuntimeError("Failed to resolve active room port after waking it up")
+
+
+async def wait_until_reachable(scheme: str, host: str, port: int) -> None:
+    """Connect to a room once, giving one that was just woken time to start."""
+    error: Exception | None = None
+    for attempt in range(_REACHABLE_ATTEMPTS):
+        if attempt:
+            await asyncio.sleep(_REACHABLE_RETRY_SECONDS)
+        try:
+            async with websockets.connect(f"{scheme}://{host}:{port}", open_timeout=5):
+                return
+        except Exception as exc:
+            error = exc
+    raise ConnectionError(f"{scheme}://{host}:{port} did not answer") from error
 
 
 class TrackerSession:

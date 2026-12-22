@@ -21,6 +21,7 @@ from archibot.persistence.muted_slots import MutedSlots
 from archibot.persistence.raspberry_counts import RaspberryCount, RaspberryCounts
 from archibot.persistence.sessions import SessionRecord, Sessions
 from archibot.persistence.slot_links import SlotLinks
+from archibot.session import tracker_session
 from archibot.session.formatter import (
     format_hint,
     format_milestone,
@@ -127,13 +128,7 @@ class SessionManager:
             raise ValueError("This channel is already tracking a session")
 
         if room_url:
-            from archibot.session.tracker_session import resolve_room_url
-            try:
-                _scheme, resolved_host, resolved_port = await resolve_room_url(room_url)
-                host = resolved_host
-                port = resolved_port
-            except Exception as exc:
-                raise ValueError(f"Could not resolve room URL: {exc}") from exc
+            _scheme, host, port = await self._resolve_room_url(room_url)
         elif not host or port is None:
             raise ValueError("Must provide either 'url' or both 'host' and 'port'")
 
@@ -172,6 +167,42 @@ class SessionManager:
             await session.stop()
 
         await self._start_session(record, password)
+
+    async def set_room_link(self, channel_id: int, room_url: str) -> tuple[str, int]:
+        """Attach a room link to a tracked channel so the bot can wake the room.
+
+        Nothing changes unless the link leads to the tracked room and the room
+        answers at the address the link resolves to.
+        """
+        res = await self.sessions.get(channel_id)
+        if res is None:
+            raise ValueError("No session is tracked in this channel")
+        record, _password = res
+
+        scheme, host, port = await self._resolve_room_url(room_url)
+        if port != record.port:
+            raise ValueError(
+                f"That link leads to a room on port {port}, but this channel tracks port "
+                f"{record.port}. If the room moved, use `/untrack` and then `/track url:`."
+            )
+        try:
+            await tracker_session.wait_until_reachable(scheme, host, port)
+        except ConnectionError as exc:
+            raise ValueError(
+                f"The link is valid, but I could not connect to the room: {exc}. "
+                "Nothing was changed. If the room was asleep, try again in a minute."
+            ) from exc
+
+        await self.sessions.update_room_url(channel_id, room_url)
+        await self.reconnect(channel_id)
+        return host, port
+
+    @staticmethod
+    async def _resolve_room_url(room_url: str) -> tuple[str, str, int]:
+        try:
+            return await tracker_session.resolve_room_url(room_url)
+        except Exception as exc:
+            raise ValueError(f"Could not resolve room URL: {exc}") from exc
 
     async def _start_session(self, record: SessionRecord, password: str) -> None:
         queue = self._queues.setdefault(record.channel_id, asyncio.Queue())
@@ -216,6 +247,10 @@ class SessionManager:
         record = self._session_records.get(channel_id)
         if record is not None:
             updated_record = replace(record, host=host, port=port)
+            # Both are stored per address, so take them along when it changes.
+            old_key, new_key = self._room_key(record), self._room_key(updated_record)
+            await self.raspberry_counts.merge_room(old_key, new_key)
+            await self.hints.move_room(channel_id, old_key, new_key)
             self._session_records[channel_id] = updated_record
         await self.sessions.update_resolved_port(channel_id, host, port)
 

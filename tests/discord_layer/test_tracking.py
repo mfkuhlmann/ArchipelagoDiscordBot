@@ -1,3 +1,5 @@
+from unittest.mock import AsyncMock
+
 from archibot.discord_layer.cogs.tracking import TrackingCog
 from archibot.persistence.crypto import CryptoUnavailableError
 from tests.conftest import make_interaction
@@ -208,3 +210,51 @@ async def test_reconnect_success(cogs_setup):
     assert interaction.response.defer.await_count == 1
     assert interaction.followup.send.await_count == 1
     assert "Successfully restarted tracker connection" in interaction.followup.send.await_args.args[0]
+
+
+async def test_track_by_host_and_port_points_to_roomlink(cogs_setup):
+    bot, _, _ = cogs_setup
+    cog = TrackingCog(bot)
+    interaction = make_interaction()
+    await cog.track.callback(cog, interaction, slot="Meow", host="localhost", port=38281)
+    assert "/roomlink" in interaction.followup.send.await_args.args[0]
+
+
+async def test_track_by_url_does_not_mention_roomlink(cogs_setup):
+    bot, _, _ = cogs_setup
+    bot.session_manager.track = AsyncMock()
+    cog = TrackingCog(bot)
+    interaction = make_interaction()
+    await cog.track.callback(cog, interaction, slot="Meow", url="https://archipelago.gg/room/abc")
+    message = interaction.followup.send.await_args.args[0]
+    assert "Started tracking" in message
+    assert "/roomlink" not in message
+
+
+async def test_roomlink_rejects_non_moderator(cogs_setup):
+    bot, _, _ = cogs_setup
+    bot.session_manager.set_room_link = AsyncMock()
+    cog = TrackingCog(bot)
+    interaction = make_interaction(is_mod=False)
+    await cog.roomlink.callback(cog, interaction, url="https://archipelago.gg/room/abc")
+    assert "moderator role" in interaction.response.send_message.await_args.args[0]
+    assert interaction.response.send_message.await_args.kwargs.get("ephemeral") is True
+    bot.session_manager.set_room_link.assert_not_awaited()
+
+
+async def test_roomlink_reports_untracked_channel(cogs_setup):
+    bot, _, _ = cogs_setup
+    cog = TrackingCog(bot)
+    interaction = make_interaction()
+    await cog.roomlink.callback(cog, interaction, url="https://archipelago.gg/room/abc")
+    assert "No session is tracked" in interaction.followup.send.await_args.args[0]
+
+
+async def test_roomlink_confirms_address(cogs_setup):
+    bot, _, _ = cogs_setup
+    bot.session_manager.set_room_link = AsyncMock(return_value=("archipelago.gg", 38281))
+    cog = TrackingCog(bot)
+    interaction = make_interaction()
+    await cog.roomlink.callback(cog, interaction, url="https://archipelago.gg/room/abc")
+    bot.session_manager.set_room_link.assert_awaited_once_with(100, "https://archipelago.gg/room/abc")
+    assert "archipelago.gg:38281" in interaction.followup.send.await_args.args[0]

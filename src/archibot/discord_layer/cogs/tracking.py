@@ -1,4 +1,4 @@
-"""/track, /untrack, /status, /raspberry, and /testunlock."""
+"""/track, /roomlink, /untrack, /reconnect, /status, /raspberry, and /testunlock."""
 from __future__ import annotations
 
 from typing import Literal
@@ -85,8 +85,36 @@ class TrackingCog(commands.Cog):
             return
 
         target_str = url if url else f"{host}:{port}"
+        message = f"Started tracking `{target_str}` as slot `{slot}` with `{message_style}` messages."
+        if url is None:
+            message += (
+                "\nIf this room is hosted on a website such as archipelago.gg, it falls asleep when "
+                "idle and I can't wake it without its link. Add it with `/roomlink url:<room link>`."
+            )
+        await interaction.followup.send(message)
+
+    @app_commands.command(
+        name="roomlink",
+        description="Add the room's web link so the bot can wake the room when it falls asleep.",
+    )
+    async def roomlink(self, interaction: discord.Interaction, url: str) -> None:
+        if not self._check_mod(interaction):
+            await interaction.response.send_message(
+                "You need the moderator role to use this command.",
+                ephemeral=True,
+            )
+            return
+
+        # Waking a sleeping room can take a while.
+        await interaction.response.defer()
+
+        try:
+            host, port = await self.bot.session_manager.set_room_link(interaction.channel_id, url)
+        except Exception as exc:
+            await interaction.followup.send(f"Error: {exc}")
+            return
         await interaction.followup.send(
-            f"Started tracking `{target_str}` as slot `{slot}` with `{message_style}` messages."
+            f"Room link saved. I'm connecting to `{host}:{port}` and will wake the room when it falls asleep."
         )
 
     @app_commands.command(name="untrack", description="Stop tracking in this channel.")

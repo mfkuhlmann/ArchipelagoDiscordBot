@@ -127,6 +127,16 @@ class Sessions:
             (host, port, channel_id),
         )
 
+    async def update_room_url(self, channel_id: int, room_url: str) -> None:
+        await self.db.execute(
+            """
+            UPDATE sessions
+            SET room_url = ?
+            WHERE channel_id = ?
+            """,
+            (room_url, channel_id),
+        )
+
     async def delete(self, channel_id: int) -> int:
         exists = await self.db.fetchone(
             "SELECT channel_id FROM sessions WHERE channel_id = ?",

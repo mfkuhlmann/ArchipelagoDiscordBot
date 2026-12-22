@@ -11,6 +11,7 @@ pinging the receiver when they have linked their Discord account to a slot.
 - Posts a color-coded embed for each unlock to a Discord channel
 - Lets players link their Archipelago slot to their Discord user
 - Lets moderators track rooms and mute noisy receiver slots per channel
+- Wakes a website-hosted room again when it falls asleep, if it knows the room link
 
 ## Quick Start
 
@@ -20,7 +21,8 @@ For a local self-hosted run:
 2. Fill in `DISCORD_TOKEN`.
 3. Install dependencies with `uv sync --all-groups`.
 4. Start the bot with `uv run python main.py`.
-5. In Discord, run `/track host:<host> port:<port> slot:<slot-name>`.
+5. In Discord, run `/track url:<room link> slot:<slot-name>`, or
+   `/track host:<host> port:<port> slot:<slot-name>` for a server without a room page.
 
 If you do not want to self-host the bot, use the hosted version with this
 invite link:
@@ -264,7 +266,13 @@ docker compose down
 2. Make sure the bot can view and send messages in the target channel.
 3. Create the moderator role named by `TRACK_ROLE_NAME`, or use a user with
    Discord's `Manage Channels` permission.
-4. In the target channel, run:
+4. In the target channel, run `/track` with the link of the room page:
+
+```text
+/track url:https://archipelago.gg/room/<room-id> slot:Meow
+```
+
+For a server without a room page, use its address instead:
 
 ```text
 /track host:localhost port:38281 slot:Meow
@@ -289,7 +297,10 @@ location: BT: Wanderer Hood
 
 | Command | Who | Effect |
 |---|---|---|
-| `/track host port slot [message_style] [password]` | Moderator | Start tracking a room in this channel |
+| `/track url slot [message_style] [password]` | Moderator | Start tracking a room by its link; the bot can wake it |
+| `/track host port slot [message_style] [password]` | Moderator | Start tracking a room by its address |
+| `/roomlink url` | Moderator | Add the room link to a channel tracked by address, so the bot can wake the room |
+| `/reconnect` | Moderator | Force the tracker to reconnect |
 | `/untrack` | Moderator | Stop tracking in this channel |
 | `/status` | Anyone | Show session state |
 | `/link slot` | Anyone | Link your slot to your Discord account |
@@ -302,6 +313,23 @@ location: BT: Wanderer Hood
 
 Moderator commands use the configured role name first and also allow users
 with Discord's `Manage Channels` permission.
+
+### Keeping Rooms Awake
+
+Archipelago websites such as archipelago.gg pause a room after about 2 hours
+without a new location check. Being connected does not count as activity, so
+the bot cannot prevent the pause. If it knows the room link, it opens the room
+page as soon as the room goes down. The room then restarts, usually within
+seconds, and the bot reconnects.
+
+- Tracked with `/track url:<room link>`: this works right away.
+- Tracked with `/track host port`: add the link with `/roomlink url:<room link>`.
+  The link has to lead to the tracked port, and the bot checks that it can
+  connect before it changes anything.
+
+A server started directly with `MultiServer.py` has no room page, so the bot
+cannot restart it. It only shuts down on its own if `auto_shutdown` is set in
+its `host.yaml`; the default `0` keeps it running.
 
 ### Easter Egg
 
@@ -361,6 +389,11 @@ Compose, make sure `.env` is next to `docker-compose.yml`.
 Set `BOT_SECRET_KEY` to a Fernet key before tracking rooms with a password.
 Without this key, the bot cannot safely store encrypted room passwords for
 session restore.
+
+### Room Stays Asleep
+
+The bot can only wake a room whose link it knows. Add it with
+`/roomlink url:<room link>`, see Keeping Rooms Awake.
 
 ### Docker Cannot Reach Archipelago
 

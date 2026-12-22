@@ -84,3 +84,20 @@ async def test_update_room_seed_name(db):
     await repo.update_room_seed_name(100, "Sample Seed")
     record, _ = await repo.get(100)
     assert record.room_seed_name == "Sample Seed"
+
+
+async def test_update_room_url(db):
+    repo = Sessions(db, PasswordCrypto(None))
+    await repo.upsert(
+        channel_id=100,
+        guild_id=10,
+        host="localhost",
+        port=38281,
+        slot_name="Meow",
+        message_style="embed",
+        password="",
+    )
+    await repo.update_room_url(100, "https://archipelago.gg/room/abc")
+    record, _ = await repo.get(100)
+    assert record.room_url == "https://archipelago.gg/room/abc"
+    assert (record.host, record.port) == ("localhost", 38281)

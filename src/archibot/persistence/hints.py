@@ -131,6 +131,28 @@ class Hints:
         rows = await self.db.fetchall(sql, (channel_id, room_key, *slot_names))
         return [self._row_to_hint(row) for row in rows]
 
+    async def move_room(
+        self,
+        channel_id: int,
+        source_room_key: str,
+        target_room_key: str,
+    ) -> None:
+        if source_room_key == target_room_key:
+            return
+        await self.db.execute(
+            """
+            UPDATE OR IGNORE hints
+            SET room_key = ?
+            WHERE channel_id = ? AND room_key = ?
+            """,
+            (target_room_key, channel_id, source_room_key),
+        )
+        # Whatever is left was already known under the target key.
+        await self.db.execute(
+            "DELETE FROM hints WHERE channel_id = ? AND room_key = ?",
+            (channel_id, source_room_key),
+        )
+
     async def purge_resolved(self, older_than_days: int) -> int:
         cutoff = (datetime.now(UTC) - timedelta(days=older_than_days)).isoformat()
         existing = await self.db.fetchall(

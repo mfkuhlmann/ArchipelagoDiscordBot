@@ -2,6 +2,26 @@
 
 All notable changes to the Archipelago Discord Bot since version `v1.0.4`.
 
+## [v1.0.7] - 2026-12-22
+
+### Features & Discord Commands
+- **Wake rooms tracked by host and port**: new moderator command
+  `/roomlink url:<room link>` adds the room's web link to a channel that is
+  already tracked with `/track host port`. The bot then wakes the room when it
+  falls asleep, as it already did for `/track url`. The link must lead to the
+  tracked port, and nothing changes unless the bot can connect.
+- `/track host port` now mentions that the bot cannot wake the room without its
+  link.
+
+### Bug Fixes
+- **Room links with a port** (e.g. `http://host:8080/room/...`) never connected,
+  because the website's port was kept in the room address.
+- Open hints and Raspberry counts are no longer left behind when a room comes
+  back on a different host or port.
+
+### Documentation
+- Documented `/track url`, `/roomlink` and `/reconnect`, and how waking rooms works.
+
 ## [v1.0.6] - 2026-12-16
 
 ### Bug Fixes
